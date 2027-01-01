@@ -153,6 +153,7 @@ fun PlayerScreen(
     var externalSubtitleUri by remember(mediaUri) { mutableStateOf<Uri?>(null) }
 
     var isPlaying by remember { mutableStateOf(true) }
+    var isPlayWhenReady by remember(mediaUri) { mutableStateOf(true) }
     var isLocked by remember { mutableStateOf(false) }
     var controlsVisible by remember { mutableStateOf(true) }
     var toolsExpanded by remember { mutableStateOf(false) }
@@ -361,6 +362,7 @@ fun PlayerScreen(
                 volume = if (isMuted) 0f else 1f
                 if (seekOnRebuildMs > 0L) seekTo(seekOnRebuildMs)
                 playWhenReady = !showResumePrompt
+                isPlayWhenReady = !showResumePrompt
                 prepare()
             }
     }
@@ -389,6 +391,10 @@ fun PlayerScreen(
 
             override fun onIsPlayingChanged(playing: Boolean) {
                 isPlaying = playing
+            }
+
+            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                isPlayWhenReady = playWhenReady
             }
 
             override fun onPlaybackStateChanged(playbackState: Int) {
@@ -784,13 +790,21 @@ fun PlayerScreen(
                                 pendingSingleTapJob?.cancel()
                                 lastTapTimeMs = 0L
                                 if (latestLocked) {
-                                    val willPlay = !latestPlayer.isPlaying
-                                    if (willPlay) latestPlayer.play() else latestPlayer.pause()
-                                    gestureHud = GestureHudState(
-                                        kind = GestureHudKind.PLAY_PAUSE,
-                                        label = if (willPlay) "Play" else "Paused",
-                                        progress = if (willPlay) 1f else 0f
-                                    )
+                                    val willPlay = !latestPlayer.playWhenReady
+                                    if (willPlay) {
+                                        latestPlayer.play()
+                                        isPlayWhenReady = true
+                                        gestureHud = GestureHudState(
+                                            kind = GestureHudKind.PLAY_PAUSE,
+                                            label = "Play",
+                                            progress = 1f
+                                        )
+                                    } else {
+                                        latestPlayer.pause()
+                                        isPlayWhenReady = false
+                                        // Clear transient HUD; persistent locked Paused indicator stays visible
+                                        gestureHud = GestureHudState()
+                                    }
                                 } else {
                                     val deltaMs = latestSettings.seekIntervalSec * 1000L
                                     val target = if (tappedRight) {
@@ -1034,6 +1048,47 @@ fun PlayerScreen(
                         Icon(Icons.Default.PlayCircleOutline, null, tint = MaxGreen, modifier = Modifier.size(18.dp))
                         Text(msg, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Medium)
                     }
+                }
+            }
+        }
+
+        // Persistent Paused Indicator when player is locked (never disappears until playback resumes or unlocked)
+        AnimatedVisibility(
+            visible = isLocked && !isPlayWhenReady && !isInPipMode && !showResumePrompt,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier.align(Alignment.Center)
+        ) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Surface(
+                    color = Color.Black.copy(alpha = 0.70f),
+                    shape = CircleShape,
+                    border = BorderStroke(1.5.dp, Color.White.copy(alpha = 0.35f)),
+                    modifier = Modifier.size(72.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Default.Pause,
+                            contentDescription = "Paused",
+                            tint = Color.White,
+                            modifier = Modifier.size(36.dp)
+                        )
+                    }
+                }
+                Surface(
+                    color = Color.Black.copy(alpha = 0.65f),
+                    shape = CircleShape
+                ) {
+                    Text(
+                        text = "Paused • Double-tap to play",
+                        color = Color.White.copy(alpha = 0.92f),
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 5.dp)
+                    )
                 }
             }
         }

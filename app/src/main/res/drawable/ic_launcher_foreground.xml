@@ -3,7 +3,16 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
+    <!-- Left geometric M-pillar & inner fold (crisp white) -->
     <path
-        android:fillColor="#1DB954"
-        android:pathData="M38,30 L78,54 L38,78 Z" />
+        android:fillColor="#F5F7FA"
+        android:pathData="M29,75 L29,33 L39,33 L54,52 L47,60 L38,49 L38,75 Z" />
+    <!-- Right integrated Play chevron — upper emerald facet -->
+    <path
+        android:fillColor="#26E07F"
+        android:pathData="M53,33 L82,54 L53,54 Z" />
+    <!-- Right integrated Play chevron — lower deep-emerald facet -->
+    <path
+        android:fillColor="#16A34A"
+        android:pathData="M53,54 L82,54 L53,75 Z" />
 </vector>
