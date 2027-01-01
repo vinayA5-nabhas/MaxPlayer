@@ -113,7 +113,18 @@ data class AppSettings(
     val eqReverbPreset: Int = 0,
     val eqBassBoost: Int = 0,
     val eqVirtualizer: Int = 0,
-    val eqCustomPresets: List<EqPreset> = emptyList()
+    val eqCustomPresets: List<EqPreset> = emptyList(),
+    val volumeBoostEnabled: Boolean = false,
+    val sortByField: String = "NAME", // NAME, DURATION, DATE, SIZE, LOCATION
+    val sortAscending: Boolean = true,
+    val showFieldDuration: Boolean = true,
+    val showFieldFolderDuration: Boolean = true,
+    val showFieldExtension: Boolean = true,
+    val showFieldPath: Boolean = false,
+    val showFieldProgress: Boolean = true,
+    val showFieldResolution: Boolean = true,
+    val showFieldSize: Boolean = true,
+    val showFieldThumbnail: Boolean = true
 ) {
     /**
      * Returns the remembered audio language if user customized it;

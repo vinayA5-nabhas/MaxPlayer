@@ -167,7 +167,6 @@ fun PlayerScreen(
     var toolsExpanded by remember { mutableStateOf(false) }
     var isMuted by remember { mutableStateOf(false) }
     var isNightMode by remember { mutableStateOf(false) }
-    var isMirrored by remember { mutableStateOf(false) }
     var isBackgroundPlay by remember {
         mutableStateOf(if (settings.rememberBackgroundPlay) settings.savedBackgroundPlay else false)
     }
@@ -207,6 +206,9 @@ fun PlayerScreen(
     // Dialog & HUD states
     var statusBanner by remember { mutableStateOf<String?>(null) }
     var gestureHud by remember { mutableStateOf(GestureHudState()) }
+    var seekPulseSide by remember { mutableIntStateOf(0) } // -1=left, 0=none, 1=right
+    var seekPulseLabel by remember { mutableStateOf("") }
+    var seekPulseCounter by remember { mutableIntStateOf(0) }
     val gestureScope = rememberCoroutineScope()
     val density = LocalDensity.current
     var activeTrackDialog by remember { mutableStateOf<Int?>(null) }
@@ -384,6 +386,8 @@ fun PlayerScreen(
     // Subtitle cues rendered in an independent viewport-bound SubtitleView (never clipped by aspect ratio / zoom)
     var currentCues by remember(exoPlayer) { mutableStateOf<List<Cue>>(emptyList()) }
 
+    val latestSettings by rememberUpdatedState(settings)
+
     // Listeners: cues forwarding, error auto-recovery, severe frame-drop auto-fallback to SW FFmpeg, auto-play next
     DisposableEffect(exoPlayer) {
         val listener = object : Player.Listener {
@@ -412,7 +416,7 @@ fun PlayerScreen(
             }
 
             override fun onAudioSessionIdChanged(audioSessionId: Int) {
-                audioEffectController.apply(audioSessionId, settings)
+                audioEffectController.apply(audioSessionId, latestSettings)
             }
 
             override fun onPlaybackStateChanged(playbackState: Int) {
@@ -485,6 +489,10 @@ fun PlayerScreen(
                 statusBanner = "Sleep timer paused playback"
             }
 
+            // Periodically persist watch progress so thumbnail progress bars are always up to date
+            if (isPlaying && durationMs > 0L && positionMs > 1000L && (positionMs / 5000L) != ((positionMs - 350L) / 5000L)) {
+                onSavePosition(mediaUri.toString(), positionMs, durationMs)
+            }
             delay(350)
         }
     }
@@ -503,6 +511,13 @@ fun PlayerScreen(
         }
     }
 
+    LaunchedEffect(seekPulseCounter) {
+        if (seekPulseCounter > 0) {
+            delay(700L)
+            seekPulseSide = 0
+        }
+    }
+
     // Auto-hide the lock button after 3 seconds while locked; single tap brings it back
     LaunchedEffect(isLocked, controlsVisible) {
         if (isLocked && controlsVisible) {
@@ -511,14 +526,16 @@ fun PlayerScreen(
         }
     }
 
-    // Apply Equalizer, Reverb, Bass Boost & Virtualizer live whenever settings or player change
+    // Apply Equalizer, Reverb, Bass Boost, Virtualizer & Volume Boost live whenever settings or playback state change
     LaunchedEffect(
         exoPlayer,
+        isPlaying,
         settings.eqEnabled,
         settings.eqBandLevelsMb,
         settings.eqReverbPreset,
         settings.eqBassBoost,
-        settings.eqVirtualizer
+        settings.eqVirtualizer,
+        settings.volumeBoostEnabled
     ) {
         audioEffectController.apply(exoPlayer.audioSessionId, settings)
     }
@@ -691,7 +708,6 @@ fun PlayerScreen(
     // Always reference the latest player & state inside pointerInput (even after episode/decoder changes)
     val latestPlayer by rememberUpdatedState(exoPlayer)
     val latestLocked by rememberUpdatedState(isLocked)
-    val latestSettings by rememberUpdatedState(settings)
     val latestPlaybackSpeed by rememberUpdatedState(playbackSpeed)
     val latestOnUpdateSettings by rememberUpdatedState(onUpdateSettings)
 
@@ -904,11 +920,10 @@ fun PlayerScreen(
                                         (latestPlayer.currentPosition - deltaMs).coerceAtLeast(0L)
                                     }
                                     latestPlayer.seekTo(target)
-                                    gestureHud = GestureHudState(
-                                        kind = GestureHudKind.SEEK,
-                                        label = if (tappedRight) "+${latestSettings.seekIntervalSec}s" else "-${latestSettings.seekIntervalSec}s",
-                                        progress = 0f
-                                    )
+                                    positionMs = target
+                                    seekPulseSide = if (tappedRight) 1 else -1
+                                    seekPulseLabel = if (tappedRight) "+${latestSettings.seekIntervalSec}s" else "-${latestSettings.seekIntervalSec}s"
+                                    seekPulseCounter += 1
                                 }
                             } else {
                                 lastTapTimeMs = now
@@ -964,9 +979,7 @@ fun PlayerScreen(
                 view.resizeMode = resizeMode
                 view.subtitleView?.visibility = View.GONE
             },
-            modifier = Modifier
-                .fillMaxSize()
-                .graphicsLayer { scaleX = if (isMirrored) -1f else 1f }
+            modifier = Modifier.fillMaxSize()
         )
 
         // Independent Viewport-Bound Subtitle Overlay:
@@ -1054,6 +1067,52 @@ fun PlayerScreen(
                         tint = MaxGreen,
                         modifier = Modifier.size(18.dp)
                     )
+                }
+            }
+        }
+
+        // Unique Animated Double-Tap Seek Pulse (compact emerald ripple + moving chevrons, no half-screen gray circle)
+        AnimatedVisibility(
+            visible = seekPulseSide != 0 && !isInPipMode,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier
+                .align(if (seekPulseSide > 0) Alignment.CenterEnd else Alignment.CenterStart)
+                .safeDrawingPadding()
+                .padding(horizontal = horizontalMargin + 28.dp)
+        ) {
+            Surface(
+                color = Color(0xCC0E1318),
+                shape = RoundedCornerShape(28.dp),
+                border = BorderStroke(1.2.dp, MaxGreen.copy(alpha = 0.65f))
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    if (seekPulseSide < 0) {
+                        Icon(
+                            imageVector = Icons.Default.FastRewind,
+                            contentDescription = null,
+                            tint = MaxGreen,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                    Text(
+                        text = seekPulseLabel,
+                        color = Color.White,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    if (seekPulseSide > 0) {
+                        Icon(
+                            imageVector = Icons.Default.FastForward,
+                            contentDescription = null,
+                            tint = MaxGreen,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
                 }
             }
         }
@@ -1533,11 +1592,15 @@ fun PlayerScreen(
                                     }
                                 )
                                 LabeledCircleTool(
-                                    icon = Icons.Default.Flip,
-                                    label = "Mirror",
+                                    icon = Icons.AutoMirrored.Filled.VolumeUp,
+                                    label = "Vol Boost",
                                     size = quickButtonSize,
-                                    active = isMirrored,
-                                    onClick = { isMirrored = !isMirrored }
+                                    active = settings.volumeBoostEnabled,
+                                    onClick = {
+                                        val nextEnabled = !settings.volumeBoostEnabled
+                                        onUpdateSettings(settings.copy(volumeBoostEnabled = nextEnabled))
+                                        statusBanner = if (nextEnabled) "Volume Boost On" else "Volume Boost Off"
+                                    }
                                 )
                                 LabeledCircleTool(
                                     icon = orientationIcon(orientationMode),

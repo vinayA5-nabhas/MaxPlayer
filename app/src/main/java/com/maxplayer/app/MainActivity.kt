@@ -271,6 +271,7 @@ class MainActivity : ComponentActivity() {
                     settings.eqReverbPreset,
                     settings.eqBassBoost,
                     settings.eqVirtualizer,
+                    settings.volumeBoostEnabled,
                     playingAudio
                 ) {
                     musicEffectController.apply(musicPlayer.audioSessionId, settings)

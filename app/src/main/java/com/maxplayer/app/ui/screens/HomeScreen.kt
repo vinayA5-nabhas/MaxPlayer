@@ -14,6 +14,7 @@ import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.rememberScrollState
@@ -127,8 +128,8 @@ fun HomeScreen(
     var showPinDialog by remember { mutableStateOf(false) }
     var showSearch by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
-    var sortByField by remember { mutableStateOf("NAME") } // NAME, SIZE, DATE, DURATION
-    var sortAscending by remember { mutableStateOf(true) }
+    val sortByField = settings.sortByField
+    val sortAscending = settings.sortAscending
     var showSortDialog by remember { mutableStateOf(false) }
     var showOverflowMenu by remember { mutableStateOf(false) }
     var musicSubTab by remember { mutableIntStateOf(0) }
@@ -153,6 +154,7 @@ fun HomeScreen(
             "NAME" -> if (sortAscending) base.sortedBy { it.title.lowercase() } else base.sortedByDescending { it.title.lowercase() }
             "SIZE" -> if (sortAscending) base.sortedBy { it.sizeBytes } else base.sortedByDescending { it.sizeBytes }
             "DURATION" -> if (sortAscending) base.sortedBy { it.durationMs } else base.sortedByDescending { it.durationMs }
+            "LOCATION" -> if (sortAscending) base.sortedBy { it.relativePath.lowercase() } else base.sortedByDescending { it.relativePath.lowercase() }
             else -> if (sortAscending) base.sortedBy { it.dateAddedSec } else base.sortedByDescending { it.dateAddedSec }
         }
     }
@@ -445,6 +447,11 @@ fun HomeScreen(
                             }) {
                                 Icon(Icons.Default.Search, contentDescription = "Search")
                             }
+                            if (selectedTab == 0) {
+                                IconButton(onClick = { showSortDialog = true }) {
+                                    Icon(Icons.Default.Tune, contentDescription = "Quick Settings & Sort")
+                                }
+                            }
                             Box {
                                 IconButton(onClick = { showOverflowMenu = true }) {
                                     Icon(Icons.Default.MoreVert, contentDescription = "Menu")
@@ -636,6 +643,7 @@ fun HomeScreen(
                         positions = positions,
                         firstSeenMap = firstSeenMap,
                         playedUris = playedUris,
+                        settings = settings,
                         showHistory = settings.showHistory,
                         viewMode = videoViewMode,
                         selectedFolder = selectedFolder,
@@ -674,7 +682,6 @@ fun HomeScreen(
                         },
                         sortByField = sortByField,
                         sortAscending = sortAscending,
-                        onOpenSortDialog = { showSortDialog = true },
                         onOpenDownloader = { showDownloaderDialog = true },
                         onOpenStream = { showStreamDialog = true },
                         onOpenVideo = onOpenVideo,
@@ -984,110 +991,226 @@ fun HomeScreen(
         )
     }
 
-    // Sort By Popup Dialog matching screenshot (Name / Size [+ Date / Duration for videos] + Order + CANCEL / OK)
+    // Quick Settings & Sort Bottom Sheet (Folders/Videos only — no Tree, no Layout toggle)
     if (showSortDialog) {
-        val isFolderList = isFolderSelectionContext
-        var tempField by remember(showSortDialog) {
-            mutableStateOf(
-                if (isFolderList && sortByField != "NAME" && sortByField != "SIZE") "NAME" else sortByField
-            )
+        var tempViewMode by remember(showSortDialog) {
+            mutableStateOf(if (videoViewMode == VideoViewMode.ALL_VIDEOS) VideoViewMode.ALL_VIDEOS else VideoViewMode.FOLDERS)
         }
-        var tempAscending by remember(showSortDialog) { mutableStateOf(sortAscending) }
+        var tempField by remember(showSortDialog) { mutableStateOf(settings.sortByField) }
+        var tempAsc by remember(showSortDialog) { mutableStateOf(settings.sortAscending) }
+        var tempDuration by remember(showSortDialog) { mutableStateOf(settings.showFieldDuration) }
+        var tempFolderDuration by remember(showSortDialog) { mutableStateOf(settings.showFieldFolderDuration) }
+        var tempExtension by remember(showSortDialog) { mutableStateOf(settings.showFieldExtension) }
+        var tempPath by remember(showSortDialog) { mutableStateOf(settings.showFieldPath) }
+        var tempProgress by remember(showSortDialog) { mutableStateOf(settings.showFieldProgress) }
+        var tempResolution by remember(showSortDialog) { mutableStateOf(settings.showFieldResolution) }
+        var tempSize by remember(showSortDialog) { mutableStateOf(settings.showFieldSize) }
+        var tempThumbnail by remember(showSortDialog) { mutableStateOf(settings.showFieldThumbnail) }
 
-        val fieldOptions = if (isFolderList) {
-            listOf("NAME" to "Name", "SIZE" to "Size")
-        } else {
-            listOf("NAME" to "Name", "SIZE" to "Size", "DATE" to "Date", "DURATION" to "Duration")
-        }
+        val sortOptions = listOf(
+            Triple("NAME", "Title", Icons.Default.Title),
+            Triple("DURATION", "Duration", Icons.Default.Schedule),
+            Triple("DATE", "Date", Icons.Default.CalendarToday),
+            Triple("SIZE", "Size", Icons.Default.SwapHoriz),
+            Triple("LOCATION", "Location", Icons.Default.LocationOn)
+        )
 
-        val (ascLabel, descLabel) = when (tempField) {
-            "NAME" -> "From A to Z" to "From Z to A"
-            "SIZE" -> "From smallest to largest" to "From largest to smallest"
-            "DURATION" -> "From shortest to longest" to "From longest to shortest"
-            else -> "From oldest to newest" to "From newest to oldest"
-        }
-
-        AlertDialog(
+        ModalBottomSheet(
             onDismissRequest = { showSortDialog = false },
-            title = {
+            containerColor = MaterialTheme.colorScheme.surface,
+            shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
                 Text(
-                    text = "Sort by",
-                    fontSize = 20.sp,
-                    fontWeight = FontWeight.Medium
+                    text = "Quick Settings",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.SemiBold
                 )
-            },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    fieldOptions.forEach { (key, label) ->
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { tempField = key }
-                                .padding(vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically
+
+                // Media view mode: Folders | Videos (no Tree)
+                Text(
+                    text = "Media view mode",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    listOf(VideoViewMode.FOLDERS to "Folders", VideoViewMode.ALL_VIDEOS to "Videos").forEach { (mode, label) ->
+                        val selected = tempViewMode == mode
+                        Surface(
+                            onClick = { tempViewMode = mode },
+                            shape = RoundedCornerShape(22.dp),
+                            color = if (selected) MaxGreen.copy(alpha = 0.16f) else Color.Transparent,
+                            border = BorderStroke(1.dp, if (selected) MaxGreen else MaterialTheme.colorScheme.outlineVariant),
+                            modifier = Modifier.weight(1f)
                         ) {
-                            RadioButton(
-                                selected = tempField == key,
-                                onClick = { tempField = key },
-                                colors = RadioButtonDefaults.colors(selectedColor = MaxGreen)
-                            )
-                            Spacer(Modifier.width(8.dp))
-                            Text(text = label, fontSize = 15.sp)
+                            Row(
+                                modifier = Modifier.padding(vertical = 10.dp),
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                if (selected) {
+                                    Icon(Icons.Default.Check, null, tint = MaxGreen, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                }
+                                Text(
+                                    text = label,
+                                    color = if (selected) MaxGreen else MaterialTheme.colorScheme.onSurface,
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                    fontSize = 14.sp
+                                )
+                            }
                         }
                     }
+                }
 
-                    Spacer(Modifier.height(14.dp))
-
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { tempAscending = true }
-                            .padding(vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        RadioButton(
-                            selected = tempAscending,
-                            onClick = { tempAscending = true },
-                            colors = RadioButtonDefaults.colors(selectedColor = MaxGreen)
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Text(text = ascLabel, fontSize = 15.sp)
-                    }
-
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { tempAscending = false }
-                            .padding(vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        RadioButton(
-                            selected = !tempAscending,
-                            onClick = { tempAscending = false },
-                            colors = RadioButtonDefaults.colors(selectedColor = MaxGreen)
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Text(text = descLabel, fontSize = 15.sp)
+                // Sort Options: Title, Duration, Date, Size, Location
+                Text(
+                    text = "Sort",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    sortOptions.forEach { (key, label, icon) ->
+                        val selected = tempField == key
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            modifier = Modifier
+                                .weight(1f)
+                                .clickable { tempField = key }
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .clip(RoundedCornerShape(22.dp))
+                                    .background(if (selected) MaxGreen else MaterialTheme.colorScheme.surfaceVariant),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = icon,
+                                    contentDescription = label,
+                                    tint = if (selected) Color.Black else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                text = label,
+                                fontSize = 11.sp,
+                                color = if (selected) MaxGreen else MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
                 }
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    sortByField = tempField
-                    sortAscending = tempAscending
-                    showSortDialog = false
-                }) {
-                    Text("OK", color = MaxGreen, fontWeight = FontWeight.SemiBold)
+
+                // Ascending / Descending pills
+                val (ascLabel, descLabel) = when (tempField) {
+                    "NAME", "LOCATION" -> "↑ A-Z" to "↓ Z-A"
+                    "DURATION" -> "↑ Shortest" to "↓ Longest"
+                    "SIZE" -> "↑ Smallest" to "↓ Largest"
+                    else -> "↑ Oldest" to "↓ Newest"
                 }
-            },
-            dismissButton = {
-                TextButton(onClick = { showSortDialog = false }) {
-                    Text("CANCEL", color = MaxGreen, fontWeight = FontWeight.SemiBold)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    listOf(true to ascLabel, false to descLabel).forEach { (asc, label) ->
+                        val selected = tempAsc == asc
+                        Surface(
+                            onClick = { tempAsc = asc },
+                            shape = RoundedCornerShape(22.dp),
+                            color = if (selected) MaxGreen.copy(alpha = 0.16f) else Color.Transparent,
+                            border = BorderStroke(1.dp, if (selected) MaxGreen else MaterialTheme.colorScheme.outlineVariant),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Box(
+                                modifier = Modifier.padding(vertical = 10.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = label,
+                                    color = if (selected) MaxGreen else MaterialTheme.colorScheme.onSurface,
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                    fontSize = 14.sp
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Fields toggles
+                Text(
+                    text = "Fields",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        QuickFieldChip("Duration", tempDuration, { tempDuration = !tempDuration })
+                        QuickFieldChip("Folder duration", tempFolderDuration, { tempFolderDuration = !tempFolderDuration })
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        QuickFieldChip("Extension", tempExtension, { tempExtension = !tempExtension })
+                        QuickFieldChip("Path", tempPath, { tempPath = !tempPath })
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        QuickFieldChip("Played progress", tempProgress, { tempProgress = !tempProgress })
+                        QuickFieldChip("Resolution", tempResolution, { tempResolution = !tempResolution })
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        QuickFieldChip("Size", tempSize, { tempSize = !tempSize })
+                        QuickFieldChip("Thumbnail", tempThumbnail, { tempThumbnail = !tempThumbnail })
+                    }
+                }
+
+                // Cancel / Done
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                    horizontalArrangement = Arrangement.End
+                ) {
+                    TextButton(onClick = { showSortDialog = false }) {
+                        Text("Cancel", color = MaxGreen)
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    TextButton(onClick = {
+                        onUpdateSettings(
+                            settings.copy(
+                                sortByField = tempField,
+                                sortAscending = tempAsc,
+                                showFieldDuration = tempDuration,
+                                showFieldFolderDuration = tempFolderDuration,
+                                showFieldExtension = tempExtension,
+                                showFieldPath = tempPath,
+                                showFieldProgress = tempProgress,
+                                showFieldResolution = tempResolution,
+                                showFieldSize = tempSize,
+                                showFieldThumbnail = tempThumbnail
+                            )
+                        )
+                        if (tempViewMode != videoViewMode && (videoViewMode == VideoViewMode.FOLDERS || videoViewMode == VideoViewMode.ALL_VIDEOS)) {
+                            onNavStateChange(navState.copy(videoViewMode = tempViewMode, selectedFolder = null, selectedDirectory = null))
+                        }
+                        showSortDialog = false
+                    }) {
+                        Text("Done", color = MaxGreen, fontWeight = FontWeight.SemiBold)
+                    }
                 }
             }
-        )
+        }
     }
-
 
 }
 
@@ -1363,6 +1486,7 @@ private fun VideoTab(
     positions: Map<String, Long>,
     firstSeenMap: Map<String, Long>,
     playedUris: Set<String>,
+    settings: AppSettings,
     showHistory: Boolean,
     viewMode: VideoViewMode,
     selectedFolder: String?,
@@ -1379,7 +1503,6 @@ private fun VideoTab(
     onChangeViewMode: (VideoViewMode) -> Unit,
     sortByField: String,
     sortAscending: Boolean,
-    onOpenSortDialog: () -> Unit,
     onOpenDownloader: () -> Unit,
     onOpenStream: () -> Unit,
     onOpenVideo: (VideoItem, List<VideoItem>) -> Unit,
@@ -1476,18 +1599,6 @@ private fun VideoTab(
                                     checked = allVideosSelected,
                                     onClick = { onToggleSelectAllVideos(allVisibleUris) }
                                 )
-                            } else {
-                                IconButton(
-                                    onClick = onOpenSortDialog,
-                                    modifier = Modifier.size(32.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.SwapVert,
-                                        contentDescription = "Sort",
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                }
                             }
                         }
                     }
@@ -1517,24 +1628,42 @@ private fun VideoTab(
                                 modifier = Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                // Real video frame thumbnail with duration overlay & resume progress bar
-                                VideoThumbnail(
-                                    uri = video.uri,
-                                    durationMs = video.durationMs,
-                                    progress = progress,
-                                    modifier = Modifier
-                                        .width(116.dp)
-                                        .height(68.dp)
-                                )
+                                if (settings.showFieldThumbnail) {
+                                    // Real video frame thumbnail with duration overlay & resume progress bar
+                                    VideoThumbnail(
+                                        uri = video.uri,
+                                        durationMs = if (settings.showFieldDuration) video.durationMs else 0L,
+                                        progress = if (settings.showFieldProgress) progress else 0f,
+                                        modifier = Modifier
+                                            .width(116.dp)
+                                            .height(68.dp)
+                                    )
+                                    Spacer(Modifier.width(12.dp))
+                                }
 
-                                Spacer(Modifier.width(12.dp))
+                                val displayTitle = if (settings.showFieldExtension) {
+                                    video.title
+                                } else {
+                                    video.title.substringBeforeLast('.').ifBlank { video.title }
+                                }
+                                val metaParts = buildList {
+                                    if (!settings.showFieldThumbnail && settings.showFieldDuration && video.durationMs > 0L) {
+                                        add(MediaRepository.formatDuration(video.durationMs))
+                                    }
+                                    if (settings.showFieldSize) {
+                                        add(MediaRepository.formatSize(video.sizeBytes))
+                                    }
+                                    if (settings.showFieldResolution && video.height > 0) {
+                                        add("${video.height}p")
+                                    }
+                                }
 
                                 Column(
                                     modifier = Modifier.weight(1f),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
                                 ) {
                                     Text(
-                                        text = video.title,
+                                        text = displayTitle,
                                         style = MaterialTheme.typography.bodyMedium,
                                         fontWeight = FontWeight.Medium,
                                         color = MaterialTheme.colorScheme.onSurface,
@@ -1542,31 +1671,45 @@ private fun VideoTab(
                                         overflow = TextOverflow.Ellipsis
                                     )
 
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        if (isNew) {
-                                            Surface(
-                                                color = Color(0xFFE53935),
-                                                shape = RoundedCornerShape(4.dp)
-                                            ) {
+                                    if (settings.showFieldPath && video.relativePath.isNotBlank()) {
+                                        Text(
+                                            text = video.relativePath,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+
+                                    if (isNew || metaParts.isNotEmpty()) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            if (isNew) {
+                                                Surface(
+                                                    color = Color(0xFFE53935),
+                                                    shape = RoundedCornerShape(4.dp)
+                                                ) {
+                                                    Text(
+                                                        text = "NEW",
+                                                        color = Color.White,
+                                                        fontSize = 10.sp,
+                                                        fontWeight = FontWeight.Bold,
+                                                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                                    )
+                                                }
+                                            }
+                                            if (metaParts.isNotEmpty()) {
                                                 Text(
-                                                    text = "NEW",
-                                                    color = Color.White,
-                                                    fontSize = 10.sp,
-                                                    fontWeight = FontWeight.Bold,
-                                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                                    text = metaParts.joinToString(" • "),
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
                                                 )
                                             }
                                         }
-                                        val res = if (video.height > 0) " • ${video.height}p" else ""
-                                        Text(
-                                            text = "${MediaRepository.formatSize(video.sizeBytes)}$res",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            maxLines = 1
-                                        )
                                     }
                                 }
 
@@ -1654,18 +1797,6 @@ private fun VideoTab(
                                 checked = allFoldersSelected,
                                 onClick = { onToggleSelectAllFolders(allFolderNames) }
                             )
-                        } else {
-                            IconButton(
-                                onClick = onOpenSortDialog,
-                                modifier = Modifier.size(32.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.SwapVert,
-                                    contentDescription = "Sort",
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                            }
                         }
                     }
                 }
@@ -1718,10 +1849,22 @@ private fun VideoTab(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
+                            val folderMeta = buildList {
+                                add("${folderVideos.size} video${if (folderVideos.size == 1) "" else "s"}")
+                                if (settings.showFieldFolderDuration) {
+                                    val totalDur = folderVideos.sumOf { it.durationMs }
+                                    if (totalDur > 0L) add(MediaRepository.formatDuration(totalDur))
+                                }
+                                if (settings.showFieldSize) {
+                                    add(MediaRepository.formatSize(folderVideos.sumOf { it.sizeBytes }))
+                                }
+                            }.joinToString(" • ")
                             Text(
-                                text = "${folderVideos.size} video${if (folderVideos.size == 1) "" else "s"}",
+                                text = folderMeta,
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                         if (hasNewVideo) {
@@ -2003,13 +2146,13 @@ private fun VideoThumbnail(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(2.5.dp)
+                    .height(3.5.dp)
                     .align(Alignment.BottomCenter)
-                    .background(Color.White.copy(alpha = 0.28f))
+                    .background(Color.Black.copy(alpha = 0.55f))
             ) {
                 Box(
                     modifier = Modifier
-                        .fillMaxWidth(progress.coerceIn(0f, 1f))
+                        .fillMaxWidth(progress.coerceIn(0.03f, 1f))
                         .fillMaxHeight()
                         .background(MaxGreen)
                 )
@@ -2206,5 +2349,38 @@ private fun PropertyRow(label: String, value: String) {
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurface
         )
+    }
+}
+
+
+@Composable
+private fun QuickFieldChip(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(18.dp),
+        color = if (selected) MaxGreen.copy(alpha = 0.16f) else Color.Transparent,
+        border = BorderStroke(1.dp, if (selected) MaxGreen else MaterialTheme.colorScheme.outlineVariant)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Icon(
+                imageVector = if (selected) Icons.Default.CheckCircle else Icons.Default.RadioButtonUnchecked,
+                contentDescription = null,
+                tint = if (selected) MaxGreen else MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(16.dp)
+            )
+            Text(
+                text = label,
+                fontSize = 13.sp,
+                color = if (selected) MaxGreen else MaterialTheme.colorScheme.onSurface
+            )
+        }
     }
 }

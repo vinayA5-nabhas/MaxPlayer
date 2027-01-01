@@ -2,6 +2,7 @@ package com.maxplayer.app.player
 
 import android.media.audiofx.BassBoost
 import android.media.audiofx.Equalizer
+import android.media.audiofx.LoudnessEnhancer
 import android.media.audiofx.PresetReverb
 import android.media.audiofx.Virtualizer
 import androidx.media3.common.C
@@ -18,6 +19,7 @@ class AudioEffectController {
     private var bassBoost: BassBoost? = null
     private var virtualizer: Virtualizer? = null
     private var presetReverb: PresetReverb? = null
+    private var loudnessEnhancer: LoudnessEnhancer? = null
 
     fun apply(audioSessionId: Int, settings: AppSettings) {
         if (audioSessionId == C.AUDIO_SESSION_ID_UNSET || audioSessionId == 0) return
@@ -29,6 +31,7 @@ class AudioEffectController {
             bassBoost = runCatching { BassBoost(0, audioSessionId) }.getOrNull()
             virtualizer = runCatching { Virtualizer(0, audioSessionId) }.getOrNull()
             presetReverb = runCatching { PresetReverb(0, audioSessionId) }.getOrNull()
+            loudnessEnhancer = runCatching { LoudnessEnhancer(audioSessionId) }.getOrNull()
         }
 
         val enabled = settings.eqEnabled
@@ -89,6 +92,19 @@ class AudioEffectController {
                 }
             }
         }
+
+        // 5. Volume Boost via LoudnessEnhancer (+1000 mB / +10 dB real loudness gain while volume bar stays 0-100%)
+        loudnessEnhancer?.let { enhancer ->
+            runCatching {
+                if (settings.volumeBoostEnabled) {
+                    enhancer.setTargetGain(1000)
+                    enhancer.setEnabled(true)
+                } else {
+                    enhancer.setTargetGain(0)
+                    enhancer.setEnabled(false)
+                }
+            }
+        }
     }
 
     fun release() {
@@ -96,10 +112,12 @@ class AudioEffectController {
         runCatching { bassBoost?.release() }
         runCatching { virtualizer?.release() }
         runCatching { presetReverb?.release() }
+        runCatching { loudnessEnhancer?.release() }
         equalizer = null
         bassBoost = null
         virtualizer = null
         presetReverb = null
+        loudnessEnhancer = null
         boundSessionId = C.AUDIO_SESSION_ID_UNSET
     }
 }

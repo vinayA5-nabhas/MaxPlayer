@@ -79,7 +79,18 @@ class PreferencesManager(context: Context) {
             eqReverbPreset = prefs.getInt("eq_reverb_preset", 0).coerceIn(0, 6),
             eqBassBoost = prefs.getInt("eq_bass_boost", 0).coerceIn(0, 1000),
             eqVirtualizer = prefs.getInt("eq_virtualizer", 0).coerceIn(0, 1000),
-            eqCustomPresets = parseCustomPresets(prefs.getString("eq_custom_presets", "[]"))
+            eqCustomPresets = parseCustomPresets(prefs.getString("eq_custom_presets", "[]")),
+            volumeBoostEnabled = prefs.getBoolean("volume_boost_enabled", false),
+            sortByField = prefs.getString("sort_by_field", "NAME") ?: "NAME",
+            sortAscending = prefs.getBoolean("sort_ascending", true),
+            showFieldDuration = prefs.getBoolean("show_field_duration", true),
+            showFieldFolderDuration = prefs.getBoolean("show_field_folder_duration", true),
+            showFieldExtension = prefs.getBoolean("show_field_extension", true),
+            showFieldPath = prefs.getBoolean("show_field_path", false),
+            showFieldProgress = prefs.getBoolean("show_field_progress", true),
+            showFieldResolution = prefs.getBoolean("show_field_resolution", true),
+            showFieldSize = prefs.getBoolean("show_field_size", true),
+            showFieldThumbnail = prefs.getBoolean("show_field_thumbnail", true)
         )
     }
 
@@ -127,6 +138,17 @@ class PreferencesManager(context: Context) {
             .putInt("eq_bass_boost", settings.eqBassBoost)
             .putInt("eq_virtualizer", settings.eqVirtualizer)
             .putString("eq_custom_presets", serializeCustomPresets(settings.eqCustomPresets))
+            .putBoolean("volume_boost_enabled", settings.volumeBoostEnabled)
+            .putString("sort_by_field", settings.sortByField)
+            .putBoolean("sort_ascending", settings.sortAscending)
+            .putBoolean("show_field_duration", settings.showFieldDuration)
+            .putBoolean("show_field_folder_duration", settings.showFieldFolderDuration)
+            .putBoolean("show_field_extension", settings.showFieldExtension)
+            .putBoolean("show_field_path", settings.showFieldPath)
+            .putBoolean("show_field_progress", settings.showFieldProgress)
+            .putBoolean("show_field_resolution", settings.showFieldResolution)
+            .putBoolean("show_field_size", settings.showFieldSize)
+            .putBoolean("show_field_thumbnail", settings.showFieldThumbnail)
             .apply()
     }
 
