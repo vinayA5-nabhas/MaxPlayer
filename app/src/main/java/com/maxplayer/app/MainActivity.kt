@@ -17,6 +17,7 @@ import android.os.Bundle
 import android.os.Environment
 import android.provider.Settings
 import android.util.Rational
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -487,6 +488,37 @@ class MainActivity : ComponentActivity() {
                             },
                             onDeletePlaylist = { plId ->
                                 playlists = prefsManager.deletePlaylist(plId)
+                            },
+                            onDeleteVideos = { targets ->
+                                scope.launch {
+                                    val deleted = MediaRepository.deleteVideos(
+                                        context = this@MainActivity,
+                                        targets = targets
+                                    )
+                                    if (deleted.isNotEmpty()) {
+                                        val remainingVideos = videos.filterNot { it.uri.toString() in deleted }
+                                        videos = remainingVideos
+                                        if (settings.privateUris.any { it in deleted }) {
+                                            val updatedSettings = settings.copy(privateUris = settings.privateUris - deleted)
+                                            settings = updatedSettings
+                                            prefsManager.saveSettings(updatedSettings)
+                                        }
+                                        playlists = prefsManager.removeItemsFromAllPlaylists(deleted)
+                                        MediaRepository.saveCachedLibrary(this@MainActivity, remainingVideos, audios)
+                                        Toast.makeText(
+                                            this@MainActivity,
+                                            "Deleted ${deleted.size} video${if (deleted.size == 1) "" else "s"}",
+                                            Toast.LENGTH_SHORT
+                                        ).show()
+                                        scanMediaInBackground(showPullSpinner = false)
+                                    } else {
+                                        Toast.makeText(
+                                            this@MainActivity,
+                                            "Could not delete selected file(s). Check All Files Access permission.",
+                                            Toast.LENGTH_SHORT
+                                        ).show()
+                                    }
+                                }
                             },
                             onExitApp = { finish() }
                         )

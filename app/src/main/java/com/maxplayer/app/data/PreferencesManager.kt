@@ -227,6 +227,15 @@ class PreferencesManager(context: Context) {
         return updated
     }
 
+    fun removeItemsFromAllPlaylists(urisToRemove: Set<String>): List<UserPlaylist> {
+        if (urisToRemove.isEmpty()) return loadPlaylists()
+        val updated = loadPlaylists().map { pl ->
+            pl.copy(itemUris = pl.itemUris.filterNot { it in urisToRemove })
+        }
+        savePlaylists(updated)
+        return updated
+    }
+
     // Track when each video URI was first discovered so the NEW badge stays for 48 hours
     private val firstSeenPrefs = context.getSharedPreferences("max_player_first_seen", Context.MODE_PRIVATE)
 

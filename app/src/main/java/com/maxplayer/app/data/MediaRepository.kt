@@ -8,6 +8,7 @@ import android.os.Build
 import android.os.Environment
 import android.os.storage.StorageManager
 import android.provider.MediaStore
+import androidx.core.content.FileProvider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -530,5 +531,100 @@ object MediaRepository {
             // Permission not granted yet
         }
         list
+    }
+
+    private fun resolvePhysicalFile(context: Context, uri: Uri): File? {
+        if (uri.scheme == "file" && !uri.path.isNullOrBlank()) {
+            return File(uri.path!!)
+        }
+        if (uri.scheme == "content") {
+            @Suppress("DEPRECATION")
+            val projection = arrayOf(MediaStore.Video.Media.DATA)
+            runCatching {
+                context.contentResolver.query(uri, projection, null, null, null)?.use { cursor ->
+                    if (cursor.moveToFirst()) {
+                        @Suppress("DEPRECATION")
+                        val col = cursor.getColumnIndex(MediaStore.Video.Media.DATA)
+                        if (col >= 0) {
+                            val path = cursor.getString(col)
+                            if (!path.isNullOrBlank()) return File(path)
+                        }
+                    }
+                }
+            }
+        }
+        return null
+    }
+
+    /**
+     * Permanently deletes ONLY the specified video files from device storage & MediaStore.
+     * Never deletes folders or any non-video files (images, PDFs, subtitles, documents, etc.).
+     * Returns the set of video URI strings that were successfully deleted.
+     */
+    suspend fun deleteVideos(
+        context: Context,
+        targets: List<VideoItem>
+    ): Set<String> = withContext(Dispatchers.IO) {
+        val deletedUris = linkedSetOf<String>()
+
+        for (video in targets) {
+            val file = resolvePhysicalFile(context, video.uri)
+            var removed = false
+
+            // 1. Delete physical video file directly (strictly guarded to video extensions & regular files)
+            if (file != null && file.isFile && file.extension.lowercase(Locale.US) in VIDEO_EXTENSIONS) {
+                if (file.exists()) {
+                    if (runCatching { file.delete() }.getOrDefault(false)) {
+                        removed = true
+                    }
+                } else {
+                    removed = true
+                }
+            } else if (file != null && !file.exists()) {
+                removed = true
+            }
+
+            // 2. Remove entry from MediaStore so OS index stays completely in sync
+            if (video.uri.scheme == "content") {
+                val rows = runCatching { context.contentResolver.delete(video.uri, null, null) }.getOrDefault(0)
+                if (rows > 0) removed = true
+            } else if (file != null && file.extension.lowercase(Locale.US) in VIDEO_EXTENSIONS) {
+                runCatching {
+                    @Suppress("DEPRECATION")
+                    context.contentResolver.delete(
+                        MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
+                        "${MediaStore.Video.Media.DATA} = ?",
+                        arrayOf(file.absolutePath)
+                    )
+                }
+            }
+
+            if (removed) {
+                deletedUris.add(video.uri.toString())
+            }
+        }
+
+        deletedUris
+    }
+
+    /**
+     * Converts video URIs into Share-safe content:// URIs using FileProvider for file:// items.
+     */
+    fun resolveShareableUris(context: Context, targets: List<VideoItem>): ArrayList<Uri> {
+        val result = ArrayList<Uri>(targets.size)
+        val authority = "${context.packageName}.fileprovider"
+        for (video in targets) {
+            if (video.uri.scheme == "content") {
+                result.add(video.uri)
+            } else if (video.uri.scheme == "file" && !video.uri.path.isNullOrBlank()) {
+                val file = File(video.uri.path!!)
+                if (file.exists()) {
+                    runCatching {
+                        result.add(FileProvider.getUriForFile(context, authority, file))
+                    }
+                }
+            }
+        }
+        return result
     }
 }
