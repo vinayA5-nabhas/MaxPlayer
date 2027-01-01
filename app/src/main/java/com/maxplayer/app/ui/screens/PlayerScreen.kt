@@ -20,6 +20,7 @@ import android.provider.Settings
 import android.util.Rational
 import android.util.TypedValue
 import android.view.PixelCopy
+import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
 import android.widget.FrameLayout
@@ -28,6 +29,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.OptIn
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -78,6 +80,8 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.media3.common.*
+import androidx.media3.common.text.Cue
+import androidx.media3.common.text.CueGroup
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
@@ -85,6 +89,7 @@ import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.PlayerView
+import androidx.media3.ui.SubtitleView
 import com.maxplayer.app.data.*
 import com.maxplayer.app.player.SyncRenderersFactory
 import com.maxplayer.app.ui.theme.MaxGreen
@@ -355,9 +360,16 @@ fun PlayerScreen(
             }
     }
 
-    // Listeners: error auto-recovery, severe frame-drop auto-fallback to SW FFmpeg, auto-play next
+    // Subtitle cues rendered in an independent viewport-bound SubtitleView (never clipped by aspect ratio / zoom)
+    var currentCues by remember(exoPlayer) { mutableStateOf<List<Cue>>(emptyList()) }
+
+    // Listeners: cues forwarding, error auto-recovery, severe frame-drop auto-fallback to SW FFmpeg, auto-play next
     DisposableEffect(exoPlayer) {
         val listener = object : Player.Listener {
+            override fun onCues(cueGroup: CueGroup) {
+                currentCues = cueGroup.cues
+            }
+
             override fun onIsPlayingChanged(playing: Boolean) {
                 isPlaying = playing
             }
@@ -793,11 +805,12 @@ fun PlayerScreen(
             else -> 44.dp
         }
 
-        // Isolated Video Surface
+        // Isolated Video Surface (internal SubtitleView hidden so aspect ratio zoom/crop never clips subtitles)
         AndroidView(
             factory = { ctx ->
                 PlayerView(ctx).apply {
                     useController = false
+                    subtitleView?.visibility = View.GONE
                     layoutParams = FrameLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT,
                         ViewGroup.LayoutParams.MATCH_PARENT
@@ -807,24 +820,60 @@ fun PlayerScreen(
             update = { view ->
                 view.player = exoPlayer
                 view.resizeMode = resizeMode
-                view.subtitleView?.let { sub ->
-                    sub.setFixedTextSize(TypedValue.COMPLEX_UNIT_SP, settings.subtitleTextSizeSp)
-                    val bgColor = if (settings.subtitleBgOpaque) 0x99000000.toInt() else AndroidColor.TRANSPARENT
-                    sub.setStyle(
-                        CaptionStyleCompat(
-                            settings.subtitleColor.argb,
-                            bgColor,
-                            AndroidColor.TRANSPARENT,
-                            CaptionStyleCompat.EDGE_TYPE_OUTLINE,
-                            AndroidColor.BLACK,
-                            null
-                        )
-                    )
-                }
+                view.subtitleView?.visibility = View.GONE
             },
             modifier = Modifier
                 .fillMaxSize()
                 .graphicsLayer { scaleX = if (isMirrored) -1f else 1f }
+        )
+
+        // Independent Viewport-Bound Subtitle Overlay:
+        // Stays strictly inside the visible screen across Fit / Crop-Zoom / Stretch / Fit-Width / Fit-Height,
+        // lifts smoothly above the seekbar when controls appear, and stays un-flipped in Mirror mode.
+        val subtitleBottomPadding by animateDpAsState(
+            targetValue = when {
+                isInPipMode -> 4.dp
+                controlsVisible && !isLocked -> 96.dp
+                else -> 16.dp
+            },
+            label = "subtitleBottomPadding"
+        )
+        AndroidView(
+            factory = { ctx ->
+                SubtitleView(ctx).apply {
+                    isClickable = false
+                    isFocusable = false
+                    setApplyEmbeddedStyles(true)
+                    setApplyEmbeddedFontSizes(false)
+                    setBottomPaddingFraction(0.03f)
+                    layoutParams = FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT
+                    )
+                }
+            },
+            update = { sub ->
+                sub.setCues(currentCues)
+                sub.setFixedTextSize(
+                    TypedValue.COMPLEX_UNIT_SP,
+                    if (isInPipMode) 11f else settings.subtitleTextSizeSp
+                )
+                val bgColor = if (settings.subtitleBgOpaque) 0x99000000.toInt() else AndroidColor.TRANSPARENT
+                sub.setStyle(
+                    CaptionStyleCompat(
+                        settings.subtitleColor.argb,
+                        bgColor,
+                        AndroidColor.TRANSPARENT,
+                        CaptionStyleCompat.EDGE_TYPE_OUTLINE,
+                        AndroidColor.BLACK,
+                        null
+                    )
+                )
+            },
+            modifier = Modifier
+                .fillMaxSize()
+                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom))
+                .padding(start = 16.dp, end = 16.dp, bottom = subtitleBottomPadding)
         )
 
         // Night Mode warm dimming overlay
@@ -1876,6 +1925,7 @@ fun PlayerScreen(
                                     .buildUpon()
                                     .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
                                     .build()
+                                currentCues = emptyList()
                                 activeTrackDialog = null
                             }) { Text("Disable Subtitles") }
                         }
