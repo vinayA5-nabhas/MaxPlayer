@@ -586,11 +586,11 @@ fun PlayerScreen(
     }
 
     fun orientationShortLabel(mode: OrientationMode): String = when (mode) {
-        OrientationMode.LOCKED_LANDSCAPE -> "Lock H"
-        OrientationMode.LOCKED_PORTRAIT -> "Lock V"
+        OrientationMode.LOCKED_LANDSCAPE -> "Landscape"
+        OrientationMode.LOCKED_PORTRAIT -> "Portrait"
         OrientationMode.LANDSCAPE -> "Landscape"
         OrientationMode.PORTRAIT -> "Portrait"
-        OrientationMode.AUTO -> "Rotate"
+        OrientationMode.AUTO -> "Auto"
     }
 
     fun formatSpeedLabel(spd: Float): String {
@@ -1441,25 +1441,13 @@ fun PlayerScreen(
                                     onClick = { isMirrored = !isMirrored }
                                 )
                                 LabeledCircleTool(
-                                    icon = Icons.Default.ScreenLockLandscape,
-                                    label = "Lock Horiz",
-                                    size = quickButtonSize,
-                                    active = orientationMode == OrientationMode.LOCKED_LANDSCAPE,
-                                    onClick = { applyOrientationMode(OrientationMode.LOCKED_LANDSCAPE) }
-                                )
-                                LabeledCircleTool(
-                                    icon = Icons.Default.ScreenLockPortrait,
-                                    label = "Lock Vert",
-                                    size = quickButtonSize,
-                                    active = orientationMode == OrientationMode.LOCKED_PORTRAIT,
-                                    onClick = { applyOrientationMode(OrientationMode.LOCKED_PORTRAIT) }
-                                )
-                                LabeledCircleTool(
                                     icon = orientationIcon(orientationMode),
                                     label = orientationShortLabel(orientationMode),
                                     size = quickButtonSize,
-                                    active = orientationMode != OrientationMode.AUTO,
-                                    onClick = { showOrientationDialog = true }
+                                    active = false,
+                                    highlighted = orientationMode == OrientationMode.LOCKED_LANDSCAPE || orientationMode == OrientationMode.LOCKED_PORTRAIT,
+                                    onClick = { cycleOrientation() },
+                                    onLongClick = { showOrientationDialog = true }
                                 )
                                 LabeledCircleTool(
                                     icon = if (isMuted) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
@@ -2144,18 +2132,22 @@ private fun LabeledCircleTool(
     label: String,
     size: Dp,
     active: Boolean,
-    onClick: () -> Unit
+    highlighted: Boolean = false,
+    onClick: () -> Unit,
+    onLongClick: (() -> Unit)? = null
 ) {
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
-        modifier = Modifier.width(60.dp)
+        modifier = Modifier.width(64.dp)
     ) {
         CircleToolButton(
             icon = icon,
             contentDescription = label,
             size = size,
             active = active,
-            onClick = onClick
+            highlighted = highlighted,
+            onClick = onClick,
+            onLongClick = onLongClick
         )
         Spacer(Modifier.height(4.dp))
         Text(
