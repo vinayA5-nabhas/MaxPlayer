@@ -74,11 +74,10 @@ Max Player is engineered to solve common playback failures found in stock Androi
 - [x] Picture-in-Picture (Pop-up Play & Auto Miniplayer), Background Audio Play, 5-Band Hardware Equalizer, Screenshot capture (`Pictures/MaxPlayer`)
 - [x] In-player Queue Drawer, Sleep Timer (15m / 30m / 60m), Media Info inspector, Playback Status Bar (clock + battery %), and Aspect Ratio switcher (Fit / Crop / Stretch)
 
-### Milestone 4 — Music, Playlists, Privacy Vault & Trash
+### Milestone 4 — Music, Playlists & Privacy Vault
 - [x] Music Tab: Songs, Folders, Albums, Artists views + persistent mini audio player + Equalizer shortcut
 - [x] Playlists: Default `My Favorites` + custom playlist creation, deletion, and support for both Videos and Songs
 - [x] Privacy Vault: SHA-256 PIN-protected private folder to hide and unhide videos
-- [x] Trash / Recycle Bin: Soft-delete videos to Trash with one-tap Restore or Empty Trash
 - [x] Full Settings: Dark / AMOLED Black / Light themes, Manage Scan List (hide folders), Display, Playback, Controls, Memory, Decoder, Audio, and Subtitle preferences
 
 ---

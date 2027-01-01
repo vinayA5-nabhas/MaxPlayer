@@ -69,7 +69,6 @@ class PreferencesManager(context: Context) {
             savedBackgroundPlay = prefs.getBoolean("saved_bg_play", false),
             excludedFolders = prefs.getStringSet("excluded_folders", emptySet())?.toSet() ?: emptySet(),
             privateUris = prefs.getStringSet("private_uris", emptySet())?.toSet() ?: emptySet(),
-            trashedUris = prefs.getStringSet("trashed_uris", emptySet())?.toSet() ?: emptySet(),
             privacyPinHash = prefs.getString("privacy_pin_hash", "") ?: ""
         )
     }
@@ -107,7 +106,6 @@ class PreferencesManager(context: Context) {
             .putBoolean("saved_bg_play", settings.savedBackgroundPlay)
             .putStringSet("excluded_folders", settings.excludedFolders)
             .putStringSet("private_uris", settings.privateUris)
-            .putStringSet("trashed_uris", settings.trashedUris)
             .putString("privacy_pin_hash", settings.privacyPinHash)
             .apply()
     }

@@ -101,6 +101,5 @@ data class AppSettings(
     val savedBackgroundPlay: Boolean = false,
     val excludedFolders: Set<String> = emptySet(),
     val privateUris: Set<String> = emptySet(),
-    val trashedUris: Set<String> = emptySet(),
     val privacyPinHash: String = ""
 )
