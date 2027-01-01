@@ -1466,6 +1466,11 @@ private fun VideoTab(
         }
 
         else -> {
+            val allFolderNames = remember(groupedByFolder) { groupedByFolder.keys.toList() }
+            val allFoldersSelected = selectionMode && allFolderNames.isNotEmpty() && allFolderNames.all { it in selectedFolders }
+            val nowMs = System.currentTimeMillis()
+            val fortyEightHoursMs = 48L * 60L * 60L * 1000L
+
             LazyColumn(modifier = modifier.fillMaxSize()) {
                 item {
                     LazyRow(
@@ -1502,11 +1507,6 @@ private fun VideoTab(
                         }
                     }
                 }
-
-                val allFolderNames = remember(groupedByFolder) { groupedByFolder.keys.toList() }
-                val allFoldersSelected = selectionMode && allFolderNames.isNotEmpty() && allFolderNames.all { it in selectedFolders }
-                val nowMs = System.currentTimeMillis()
-                val fortyEightHoursMs = 48L * 60L * 60L * 1000L
 
                 item {
                     Row(
