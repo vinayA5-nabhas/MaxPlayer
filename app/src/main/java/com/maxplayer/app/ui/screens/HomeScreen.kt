@@ -1,10 +1,18 @@
 package com.maxplayer.app.ui.screens
 
+import android.app.DownloadManager
+import android.content.Context
+import android.net.Uri
+import android.os.Environment
+import android.widget.Toast
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.*
@@ -12,11 +20,23 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.maxplayer.app.data.*
 import com.maxplayer.app.ui.theme.MaxGreen
+
+private enum class VideoViewMode {
+    FOLDERS,
+    ALL_VIDEOS,
+    RECENT,
+    DIRECTORIES,
+    PRIVACY,
+    TRASH
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -29,6 +49,9 @@ fun HomeScreen(
     hasPermission: Boolean,
     playingAudio: AudioItem?,
     isAudioPlaying: Boolean,
+    musicAudioSessionId: Int,
+    onHashPin: (String) -> String,
+    onUpdateSettings: (AppSettings) -> Unit,
     onToggleAudioPlayPause: () -> Unit,
     onCloseAudioPlayer: () -> Unit,
     onRequestPermission: () -> Unit,
@@ -39,32 +62,54 @@ fun HomeScreen(
     onOpenSettings: () -> Unit,
     onCreatePlaylist: (String) -> Unit,
     onTogglePlaylistItem: (String, String) -> Unit,
+    onAddItemsToPlaylist: (String, Collection<String>) -> Unit,
     onDeletePlaylist: (String) -> Unit
 ) {
+    val context = LocalContext.current
     var selectedTab by remember { mutableIntStateOf(0) }
+    var videoViewMode by remember { mutableStateOf(VideoViewMode.FOLDERS) }
     var selectedFolder by remember { mutableStateOf<String?>(null) }
-    var showAllVideos by remember { mutableStateOf(false) }
-    var showRecentVideos by remember { mutableStateOf(false) }
+    var selectedDirectory by remember { mutableStateOf<String?>(null) }
     var selectedPlaylistId by remember { mutableStateOf<String?>(null) }
+
     var showStreamDialog by remember { mutableStateOf(false) }
+    var showDownloaderDialog by remember { mutableStateOf(false) }
     var showCreatePlaylistDialog by remember { mutableStateOf(false) }
+    var showPinDialog by remember { mutableStateOf(false) }
+    var showMusicEqDialog by remember { mutableStateOf(false) }
     var showSearch by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
     var sortMode by remember { mutableStateOf(SortMode.DATE_DESC) }
-    var showSortMenu by remember { mutableStateOf(false) }
+    var showOverflowMenu by remember { mutableStateOf(false) }
     var musicSubTab by remember { mutableIntStateOf(0) }
-    var playlistPickerUri by remember { mutableStateOf<String?>(null) }
 
-    // Filter excluded folders & search query
-    val visibleVideos = remember(videos, settings.excludedFolders, searchQuery, sortMode) {
-        val base = videos.filter { it.folderName !in settings.excludedFolders }
-            .filter { searchQuery.isBlank() || it.title.contains(searchQuery, ignoreCase = true) }
+    // Multi-select state
+    var selectionMode by remember { mutableStateOf(false) }
+    var selectedUris by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var playlistPickerUris by remember { mutableStateOf<List<String>?>(null) }
+
+    // Partition videos cleanly: Library vs Privacy Vault vs Trash
+    val libraryVideos = remember(videos, settings.excludedFolders, settings.privateUris, settings.trashedUris, searchQuery, sortMode) {
+        val base = videos.filter {
+            it.folderName !in settings.excludedFolders &&
+                it.uri.toString() !in settings.privateUris &&
+                it.uri.toString() !in settings.trashedUris
+        }.filter { searchQuery.isBlank() || it.title.contains(searchQuery, ignoreCase = true) }
+
         when (sortMode) {
             SortMode.DATE_DESC -> base.sortedByDescending { it.dateAddedSec }
             SortMode.NAME_ASC -> base.sortedBy { it.title.lowercase() }
             SortMode.SIZE_DESC -> base.sortedByDescending { it.sizeBytes }
             SortMode.DURATION_DESC -> base.sortedByDescending { it.durationMs }
         }
+    }
+
+    val privateVideos = remember(videos, settings.privateUris) {
+        videos.filter { it.uri.toString() in settings.privateUris && it.uri.toString() !in settings.trashedUris }
+    }
+
+    val trashedVideos = remember(videos, settings.trashedUris) {
+        videos.filter { it.uri.toString() in settings.trashedUris }
     }
 
     val filteredAudios = remember(audios, searchQuery) {
@@ -75,46 +120,55 @@ fun HomeScreen(
         }
     }
 
+    fun exitSelection() {
+        selectionMode = false
+        selectedUris = emptySet()
+    }
+
     Scaffold(
         topBar = {
             TopAppBar(
                 title = {
-                    if (showSearch) {
-                        OutlinedTextField(
+                    when {
+                        selectionMode -> Text("${selectedUris.size} selected")
+                        showSearch -> OutlinedTextField(
                             value = searchQuery,
                             onValueChange = { searchQuery = it },
                             placeholder = { Text("Search media...") },
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth()
                         )
-                    } else {
-                        val title = when {
-                            selectedTab == 0 && selectedFolder != null -> selectedFolder!!
-                            selectedTab == 0 && showAllVideos -> "All Videos"
-                            selectedTab == 0 && showRecentVideos -> "Recent Videos"
-                            selectedTab == 0 -> "Max Player"
-                            selectedTab == 1 -> "Music"
-                            selectedPlaylistId != null -> playlists.firstOrNull { it.id == selectedPlaylistId }?.name ?: "Playlist"
-                            else -> "Playlist"
+                        else -> {
+                            val title = when {
+                                selectedTab == 0 && selectedFolder != null -> selectedFolder!!
+                                selectedTab == 0 && selectedDirectory != null -> selectedDirectory!!
+                                selectedTab == 0 && videoViewMode == VideoViewMode.ALL_VIDEOS -> "All Videos"
+                                selectedTab == 0 && videoViewMode == VideoViewMode.RECENT -> "Recent"
+                                selectedTab == 0 && videoViewMode == VideoViewMode.DIRECTORIES -> "Directories"
+                                selectedTab == 0 && videoViewMode == VideoViewMode.PRIVACY -> "Privacy Vault"
+                                selectedTab == 0 && videoViewMode == VideoViewMode.TRASH -> "Trash"
+                                selectedTab == 0 -> "Max Player"
+                                selectedTab == 1 -> "Music"
+                                selectedPlaylistId != null -> playlists.firstOrNull { it.id == selectedPlaylistId }?.name ?: "Playlist"
+                                else -> "Playlist"
+                            }
+                            Text(title, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
-                        Text(title, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 },
                 navigationIcon = {
-                    val canGoBack = showSearch ||
-                        (selectedTab == 0 && (selectedFolder != null || showAllVideos || showRecentVideos)) ||
+                    val canGoBack = selectionMode || showSearch ||
+                        (selectedTab == 0 && (selectedFolder != null || selectedDirectory != null || videoViewMode != VideoViewMode.FOLDERS)) ||
                         (selectedTab == 2 && selectedPlaylistId != null)
                     if (canGoBack) {
                         IconButton(onClick = {
-                            if (showSearch) {
-                                showSearch = false
-                                searchQuery = ""
-                            } else if (selectedTab == 0) {
-                                selectedFolder = null
-                                showAllVideos = false
-                                showRecentVideos = false
-                            } else {
-                                selectedPlaylistId = null
+                            when {
+                                selectionMode -> exitSelection()
+                                showSearch -> { showSearch = false; searchQuery = "" }
+                                selectedTab == 0 && selectedFolder != null -> selectedFolder = null
+                                selectedTab == 0 && selectedDirectory != null -> selectedDirectory = null
+                                selectedTab == 0 && videoViewMode != VideoViewMode.FOLDERS -> videoViewMode = VideoViewMode.FOLDERS
+                                else -> selectedPlaylistId = null
                             }
                         }) {
                             Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
@@ -122,44 +176,111 @@ fun HomeScreen(
                     }
                 },
                 actions = {
-                    if (!showSearch) {
-                        IconButton(onClick = { showSearch = true }) {
-                            Icon(Icons.Default.Search, contentDescription = "Search")
+                    if (selectionMode) {
+                        IconButton(
+                            enabled = selectedUris.isNotEmpty(),
+                            onClick = { playlistPickerUris = selectedUris.toList() }
+                        ) {
+                            Icon(Icons.Default.PlaylistAdd, contentDescription = "Add to Playlist")
                         }
-                    }
-                    Box {
-                        IconButton(onClick = { showSortMenu = true }) {
-                            Icon(Icons.Default.MoreVert, contentDescription = "Menu")
+                        IconButton(
+                            enabled = selectedUris.isNotEmpty(),
+                            onClick = {
+                                if (videoViewMode == VideoViewMode.PRIVACY) {
+                                    onUpdateSettings(settings.copy(privateUris = settings.privateUris - selectedUris))
+                                    Toast.makeText(context, "Unhidden from Privacy Vault", Toast.LENGTH_SHORT).show()
+                                } else {
+                                    onUpdateSettings(settings.copy(privateUris = settings.privateUris + selectedUris))
+                                    Toast.makeText(context, "Moved to Privacy Vault", Toast.LENGTH_SHORT).show()
+                                }
+                                exitSelection()
+                            }
+                        ) {
+                            Icon(Icons.Default.Lock, contentDescription = "Privacy")
                         }
-                        DropdownMenu(expanded = showSortMenu, onDismissRequest = { showSortMenu = false }) {
-                            DropdownMenuItem(
-                                text = { Text("Network Stream") },
-                                leadingIcon = { Icon(Icons.Default.RssFeed, null) },
-                                onClick = { showSortMenu = false; showStreamDialog = true }
+                        IconButton(
+                            enabled = selectedUris.isNotEmpty(),
+                            onClick = {
+                                if (videoViewMode == VideoViewMode.TRASH) {
+                                    onUpdateSettings(settings.copy(trashedUris = settings.trashedUris - selectedUris))
+                                    Toast.makeText(context, "Restored from Trash", Toast.LENGTH_SHORT).show()
+                                } else {
+                                    onUpdateSettings(settings.copy(trashedUris = settings.trashedUris + selectedUris))
+                                    Toast.makeText(context, "Moved to Trash", Toast.LENGTH_SHORT).show()
+                                }
+                                exitSelection()
+                            }
+                        ) {
+                            Icon(
+                                if (videoViewMode == VideoViewMode.TRASH) Icons.Default.RestoreFromTrash else Icons.Default.Delete,
+                                contentDescription = "Trash"
                             )
-                            DropdownMenuItem(
-                                text = { Text("Refresh Media") },
-                                leadingIcon = { Icon(Icons.Default.Refresh, null) },
-                                onClick = { showSortMenu = false; onRefresh() }
-                            )
-                            SortMode.entries.forEach { mode ->
+                        }
+                    } else {
+                        if (!showSearch) {
+                            IconButton(onClick = { showSearch = true }) {
+                                Icon(Icons.Default.Search, contentDescription = "Search")
+                            }
+                        }
+                        Box {
+                            IconButton(onClick = { showOverflowMenu = true }) {
+                                Icon(Icons.Default.MoreVert, contentDescription = "Menu")
+                            }
+                            DropdownMenu(expanded = showOverflowMenu, onDismissRequest = { showOverflowMenu = false }) {
                                 DropdownMenuItem(
-                                    text = {
-                                        Text(
-                                            "Sort: ${mode.label}",
-                                            color = if (sortMode == mode) MaxGreen else MaterialTheme.colorScheme.onSurface
-                                        )
-                                    },
-                                    leadingIcon = { Icon(Icons.Default.Sort, null) },
-                                    onClick = { showSortMenu = false; sortMode = mode }
+                                    text = { Text("Select") },
+                                    leadingIcon = { Icon(Icons.Default.CheckBox, null) },
+                                    onClick = { showOverflowMenu = false; selectionMode = true }
+                                )
+                                if (selectedTab == 0) {
+                                    DropdownMenuItem(
+                                        text = { Text("Network Stream") },
+                                        leadingIcon = { Icon(Icons.Default.RssFeed, null) },
+                                        onClick = { showOverflowMenu = false; showStreamDialog = true }
+                                    )
+                                }
+                                DropdownMenuItem(
+                                    text = { Text("Theme (${settings.themeMode.label})") },
+                                    leadingIcon = { Icon(Icons.Default.Palette, null) },
+                                    onClick = {
+                                        showOverflowMenu = false
+                                        val next = when (settings.themeMode) {
+                                            AppThemeMode.DARK -> AppThemeMode.AMOLED
+                                            AppThemeMode.AMOLED -> AppThemeMode.LIGHT
+                                            AppThemeMode.LIGHT -> AppThemeMode.DARK
+                                        }
+                                        onUpdateSettings(settings.copy(themeMode = next))
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text(if (selectedTab == 1) "Scan music" else "Refresh") },
+                                    leadingIcon = { Icon(Icons.Default.Refresh, null) },
+                                    onClick = { showOverflowMenu = false; onRefresh() }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Equalizer") },
+                                    leadingIcon = { Icon(Icons.Default.Equalizer, null) },
+                                    onClick = { showOverflowMenu = false; showMusicEqDialog = true }
+                                )
+                                SortMode.entries.forEach { mode ->
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                "Sort: ${mode.label}",
+                                                color = if (sortMode == mode) MaxGreen else MaterialTheme.colorScheme.onSurface
+                                            )
+                                        },
+                                        leadingIcon = { Icon(Icons.Default.Sort, null) },
+                                        onClick = { showOverflowMenu = false; sortMode = mode }
+                                    )
+                                }
+                                HorizontalDivider()
+                                DropdownMenuItem(
+                                    text = { Text("Settings") },
+                                    leadingIcon = { Icon(Icons.Default.Settings, null) },
+                                    onClick = { showOverflowMenu = false; onOpenSettings() }
                                 )
                             }
-                            HorizontalDivider()
-                            DropdownMenuItem(
-                                text = { Text("Settings") },
-                                leadingIcon = { Icon(Icons.Default.Settings, null) },
-                                onClick = { showSortMenu = false; onOpenSettings() }
-                            )
                         }
                     }
                 }
@@ -167,7 +288,6 @@ fun HomeScreen(
         },
         bottomBar = {
             Column {
-                // Mini Audio Player Bar
                 playingAudio?.let { track ->
                     Surface(
                         color = MaterialTheme.colorScheme.surfaceVariant,
@@ -203,21 +323,21 @@ fun HomeScreen(
                 NavigationBar {
                     NavigationBarItem(
                         selected = selectedTab == 0,
-                        onClick = { selectedTab = 0 },
+                        onClick = { selectedTab = 0; exitSelection() },
                         icon = { Icon(Icons.Default.VideoLibrary, contentDescription = "Video") },
                         label = { Text("Video") }
                     )
                     if (settings.showMusicTab) {
                         NavigationBarItem(
                             selected = selectedTab == 1,
-                            onClick = { selectedTab = 1 },
+                            onClick = { selectedTab = 1; exitSelection() },
                             icon = { Icon(Icons.Default.MusicNote, contentDescription = "Music") },
                             label = { Text("Music") }
                         )
                     }
                     NavigationBarItem(
                         selected = selectedTab == 2,
-                        onClick = { selectedTab = 2 },
+                        onClick = { selectedTab = 2; exitSelection() },
                         icon = { Icon(Icons.Default.QueueMusic, contentDescription = "Playlist") },
                         label = { Text("Playlist") }
                     )
@@ -259,38 +379,68 @@ fun HomeScreen(
         when (selectedTab) {
             0 -> VideoTab(
                 modifier = Modifier.padding(padding),
-                videos = visibleVideos,
+                libraryVideos = libraryVideos,
+                privateVideos = privateVideos,
+                trashedVideos = trashedVideos,
                 positions = positions,
                 showHistory = settings.showHistory,
+                viewMode = videoViewMode,
                 selectedFolder = selectedFolder,
-                showAllVideos = showAllVideos,
-                showRecentVideos = showRecentVideos,
+                selectedDirectory = selectedDirectory,
+                selectionMode = selectionMode,
+                selectedUris = selectedUris,
+                onToggleSelect = { uriStr ->
+                    selectionMode = true
+                    selectedUris = if (uriStr in selectedUris) selectedUris - uriStr else selectedUris + uriStr
+                    if (selectedUris.isEmpty()) selectionMode = false
+                },
                 onSelectFolder = { selectedFolder = it },
-                onShowAll = { showAllVideos = true },
-                onShowRecent = { showRecentVideos = true },
+                onSelectDirectory = { selectedDirectory = it },
+                onChangeViewMode = { mode ->
+                    if (mode == VideoViewMode.PRIVACY) {
+                        showPinDialog = true
+                    } else {
+                        videoViewMode = mode
+                    }
+                },
+                onOpenDownloader = { showDownloaderDialog = true },
                 onOpenStream = { showStreamDialog = true },
                 onOpenVideo = onOpenVideo,
-                onAddToPlaylist = { playlistPickerUri = it.uri.toString() }
+                onAddToPlaylist = { playlistPickerUris = listOf(it.uri.toString()) },
+                onRestoreFromTrash = { video ->
+                    onUpdateSettings(settings.copy(trashedUris = settings.trashedUris - video.uri.toString()))
+                },
+                onEmptyTrash = {
+                    onUpdateSettings(settings.copy(trashedUris = emptySet()))
+                    Toast.makeText(context, "Trash cleared (restored to library)", Toast.LENGTH_SHORT).show()
+                },
+                onUnhideFromPrivacy = { video ->
+                    onUpdateSettings(settings.copy(privateUris = settings.privateUris - video.uri.toString()))
+                }
             )
             1 -> MusicTab(
                 modifier = Modifier.padding(padding),
                 audios = filteredAudios,
                 subTab = musicSubTab,
                 onSubTabChange = { musicSubTab = it },
-                onOpenAudio = onOpenAudio
+                onOpenAudio = onOpenAudio,
+                onAddAudioToPlaylist = { playlistPickerUris = listOf(it.uri.toString()) }
             )
             2 -> PlaylistTab(
                 modifier = Modifier.padding(padding),
                 playlists = playlists,
                 selectedPlaylistId = selectedPlaylistId,
                 videos = videos,
+                audios = audios,
                 onSelectPlaylist = { selectedPlaylistId = it },
                 onDeletePlaylist = onDeletePlaylist,
-                onOpenVideo = onOpenVideo
+                onOpenVideo = onOpenVideo,
+                onOpenAudio = onOpenAudio
             )
         }
     }
 
+    // Network Stream Dialog
     if (showStreamDialog) {
         var url by remember { mutableStateOf("") }
         AlertDialog(
@@ -318,6 +468,115 @@ fun HomeScreen(
         )
     }
 
+    // Direct Video Downloader Dialog (Android DownloadManager)
+    if (showDownloaderDialog) {
+        var url by remember { mutableStateOf("") }
+        var fileName by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { showDownloaderDialog = false },
+            title = { Text("Direct Video Downloader") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "Enter a direct MP4 / MKV / WebM video link to save it to Movies/MaxPlayer.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    OutlinedTextField(
+                        value = url,
+                        onValueChange = { url = it },
+                        label = { Text("Direct Video URL (https://...)") },
+                        singleLine = true
+                    )
+                    OutlinedTextField(
+                        value = fileName,
+                        onValueChange = { fileName = it },
+                        label = { Text("File name (optional, e.g. clip.mp4)") },
+                        singleLine = true
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val trimmed = url.trim()
+                    if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
+                        runCatching {
+                            val uri = Uri.parse(trimmed)
+                            val name = fileName.trim().ifBlank {
+                                uri.lastPathSegment?.takeIf { it.contains(".") } ?: "MaxPlayer_${System.currentTimeMillis()}.mp4"
+                            }
+                            val req = DownloadManager.Request(uri)
+                                .setTitle(name)
+                                .setDescription("Downloading with Max Player")
+                                .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+                                .setDestinationInExternalPublicDir(Environment.DIRECTORY_MOVIES, "MaxPlayer/$name")
+                            val dm = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
+                            dm.enqueue(req)
+                            Toast.makeText(context, "Download started: $name", Toast.LENGTH_SHORT).show()
+                        }.onFailure {
+                            Toast.makeText(context, "Download failed: ${it.message}", Toast.LENGTH_SHORT).show()
+                        }
+                        showDownloaderDialog = false
+                    } else {
+                        Toast.makeText(context, "Enter a valid http:// or https:// URL", Toast.LENGTH_SHORT).show()
+                    }
+                }) { Text("Download") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDownloaderDialog = false }) { Text("Cancel") }
+            }
+        )
+    }
+
+    // Privacy Vault PIN Dialog
+    if (showPinDialog) {
+        val isSettingPin = settings.privacyPinHash.isBlank()
+        var pinInput by remember { mutableStateOf("") }
+        var pinError by remember { mutableStateOf<String?>(null) }
+
+        AlertDialog(
+            onDismissRequest = { showPinDialog = false },
+            title = { Text(if (isSettingPin) "Set Privacy PIN" else "Unlock Privacy Vault") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        if (isSettingPin) "Create a 4-digit PIN to protect private videos."
+                        else "Enter your 4-digit Privacy PIN.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    OutlinedTextField(
+                        value = pinInput,
+                        onValueChange = { if (it.length <= 4 && it.all(Char::isDigit)) pinInput = it },
+                        label = { Text("4-digit PIN") },
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                        singleLine = true
+                    )
+                    pinError?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    if (pinInput.length < 4) {
+                        pinError = "PIN must be 4 digits."
+                    } else if (isSettingPin) {
+                        onUpdateSettings(settings.copy(privacyPinHash = onHashPin(pinInput)))
+                        showPinDialog = false
+                        videoViewMode = VideoViewMode.PRIVACY
+                    } else if (onHashPin(pinInput) == settings.privacyPinHash) {
+                        showPinDialog = false
+                        videoViewMode = VideoViewMode.PRIVACY
+                    } else {
+                        pinError = "Incorrect PIN. Try again."
+                    }
+                }) { Text(if (isSettingPin) "Save PIN" else "Unlock") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showPinDialog = false }) { Text("Cancel") }
+            }
+        )
+    }
+
+    // Create Playlist Dialog
     if (showCreatePlaylistDialog) {
         var name by remember { mutableStateOf("") }
         AlertDialog(
@@ -345,163 +604,286 @@ fun HomeScreen(
         )
     }
 
-    playlistPickerUri?.let { uriStr ->
+    // Add-to-Playlist Picker Dialog
+    playlistPickerUris?.let { uris ->
         AlertDialog(
-            onDismissRequest = { playlistPickerUri = null },
+            onDismissRequest = { playlistPickerUris = null },
             title = { Text("Add to Playlist") },
             text = {
                 LazyColumn {
                     items(playlists, key = { it.id }) { pl ->
-                        val included = uriStr in pl.itemUris
+                        val included = uris.all { it in pl.itemUris }
                         ListItem(
                             headlineContent = { Text(pl.name) },
                             trailingContent = {
                                 Checkbox(
                                     checked = included,
-                                    onCheckedChange = { onTogglePlaylistItem(pl.id, uriStr) }
+                                    onCheckedChange = {
+                                        if (uris.size == 1) onTogglePlaylistItem(pl.id, uris.first())
+                                        else onAddItemsToPlaylist(pl.id, uris)
+                                    }
                                 )
                             },
-                            modifier = Modifier.clickable { onTogglePlaylistItem(pl.id, uriStr) }
+                            modifier = Modifier.clickable {
+                                if (uris.size == 1) onTogglePlaylistItem(pl.id, uris.first())
+                                else onAddItemsToPlaylist(pl.id, uris)
+                            }
                         )
                     }
                 }
             },
             confirmButton = {
-                TextButton(onClick = { playlistPickerUri = null }) { Text("Done") }
+                TextButton(onClick = {
+                    playlistPickerUris = null
+                    exitSelection()
+                }) { Text("Done") }
             }
+        )
+    }
+
+    if (showMusicEqDialog) {
+        EqualizerDialog(
+            audioSessionId = musicAudioSessionId,
+            onDismiss = { showMusicEqDialog = false }
         )
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun VideoTab(
     modifier: Modifier,
-    videos: List<VideoItem>,
+    libraryVideos: List<VideoItem>,
+    privateVideos: List<VideoItem>,
+    trashedVideos: List<VideoItem>,
     positions: Map<String, Long>,
     showHistory: Boolean,
+    viewMode: VideoViewMode,
     selectedFolder: String?,
-    showAllVideos: Boolean,
-    showRecentVideos: Boolean,
+    selectedDirectory: String?,
+    selectionMode: Boolean,
+    selectedUris: Set<String>,
+    onToggleSelect: (String) -> Unit,
     onSelectFolder: (String) -> Unit,
-    onShowAll: () -> Unit,
-    onShowRecent: () -> Unit,
+    onSelectDirectory: (String) -> Unit,
+    onChangeViewMode: (VideoViewMode) -> Unit,
+    onOpenDownloader: () -> Unit,
     onOpenStream: () -> Unit,
     onOpenVideo: (VideoItem, List<VideoItem>) -> Unit,
-    onAddToPlaylist: (VideoItem) -> Unit
+    onAddToPlaylist: (VideoItem) -> Unit,
+    onRestoreFromTrash: (VideoItem) -> Unit,
+    onEmptyTrash: () -> Unit,
+    onUnhideFromPrivacy: (VideoItem) -> Unit
 ) {
-    val grouped = remember(videos) { videos.groupBy { it.folderName } }
-    val recentVideos = remember(videos) { videos.sortedByDescending { it.dateAddedSec }.take(15) }
+    val groupedByFolder = remember(libraryVideos) { libraryVideos.groupBy { it.folderName } }
+    val groupedByDir = remember(libraryVideos) { libraryVideos.groupBy { it.relativePath } }
+    val recentVideos = remember(libraryVideos) { libraryVideos.sortedByDescending { it.dateAddedSec }.take(15) }
 
-    if (selectedFolder != null || showAllVideos || showRecentVideos) {
-        val list = when {
-            showAllVideos -> videos
-            showRecentVideos -> recentVideos
-            else -> grouped[selectedFolder].orEmpty()
-        }
-        if (list.isEmpty()) {
-            Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text("No videos found.")
-            }
-        } else {
+    when {
+        viewMode == VideoViewMode.DIRECTORIES && selectedDirectory == null -> {
             LazyColumn(modifier = modifier.fillMaxSize()) {
-                items(list, key = { it.id }) { video ->
-                    val watchedMs = if (showHistory) positions[video.uri.toString()] ?: 0L else 0L
-                    val progress = if (video.durationMs > 0L && watchedMs > 0L) {
-                        (watchedMs.toFloat() / video.durationMs.toFloat()).coerceIn(0f, 1f)
-                    } else 0f
+                item {
+                    Text(
+                        "${groupedByDir.size} DIRECTORIES",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(16.dp)
+                    )
+                }
+                items(groupedByDir.entries.toList()) { (dirPath, list) ->
+                    ListItem(
+                        headlineContent = { Text(dirPath, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        supportingContent = { Text("${list.size} video(s)") },
+                        leadingContent = { Icon(Icons.Default.FolderOpen, null, tint = MaxGreen) },
+                        modifier = Modifier.clickable { onSelectDirectory(dirPath) }
+                    )
+                }
+            }
+        }
 
-                    Column(modifier = Modifier.clickable { onOpenVideo(video, list) }) {
-                        ListItem(
-                            headlineContent = {
-                                Text(video.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            },
-                            supportingContent = {
-                                val res = if (video.height > 0) " • ${video.height}p" else ""
-                                Text(
-                                    "${MediaRepository.formatDuration(video.durationMs)} • ${MediaRepository.formatSize(video.sizeBytes)}$res"
-                                )
-                            },
-                            leadingContent = {
-                                Icon(Icons.Default.PlayCircleOutline, null, tint = MaxGreen, modifier = Modifier.size(34.dp))
-                            },
-                            trailingContent = {
-                                IconButton(onClick = { onAddToPlaylist(video) }) {
-                                    Icon(Icons.Default.PlaylistAdd, contentDescription = "Add to playlist")
-                                }
+        selectedFolder != null || selectedDirectory != null || viewMode != VideoViewMode.FOLDERS -> {
+            val list = when {
+                selectedFolder != null -> groupedByFolder[selectedFolder].orEmpty()
+                selectedDirectory != null -> groupedByDir[selectedDirectory].orEmpty()
+                viewMode == VideoViewMode.ALL_VIDEOS -> libraryVideos
+                viewMode == VideoViewMode.RECENT -> recentVideos
+                viewMode == VideoViewMode.PRIVACY -> privateVideos
+                viewMode == VideoViewMode.TRASH -> trashedVideos
+                else -> emptyList()
+            }
+
+            Column(modifier = modifier.fillMaxSize()) {
+                if (viewMode == VideoViewMode.TRASH && trashedVideos.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.End
+                    ) {
+                        OutlinedButton(onClick = onEmptyTrash) {
+                            Text("Restore All / Clear Trash")
+                        }
+                    }
+                }
+
+                if (list.isEmpty()) {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Text(
+                            when (viewMode) {
+                                VideoViewMode.PRIVACY -> "No private videos yet. Long-press any video to lock it."
+                                VideoViewMode.TRASH -> "Trash is empty."
+                                else -> "No videos found."
                             }
                         )
-                        if (progress > 0f) {
-                            LinearProgressIndicator(
-                                progress = { progress },
-                                color = MaxGreen,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 16.dp)
-                                    .height(2.dp)
-                            )
+                    }
+                } else {
+                    LazyColumn(modifier = Modifier.fillMaxSize()) {
+                        items(list, key = { it.id }) { video ->
+                            val uriStr = video.uri.toString()
+                            val isSelected = uriStr in selectedUris
+                            val watchedMs = if (showHistory) positions[uriStr] ?: 0L else 0L
+                            val progress = if (video.durationMs > 0L && watchedMs > 0L) {
+                                (watchedMs.toFloat() / video.durationMs.toFloat()).coerceIn(0f, 1f)
+                            } else 0f
+
+                            Column(
+                                modifier = Modifier.combinedClickable(
+                                    onClick = {
+                                        if (selectionMode) onToggleSelect(uriStr)
+                                        else onOpenVideo(video, list)
+                                    },
+                                    onLongClick = { onToggleSelect(uriStr) }
+                                )
+                            ) {
+                                ListItem(
+                                    headlineContent = {
+                                        Text(video.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    },
+                                    supportingContent = {
+                                        val res = if (video.height > 0) " • ${video.height}p" else ""
+                                        Text("${MediaRepository.formatDuration(video.durationMs)} • ${MediaRepository.formatSize(video.sizeBytes)}$res")
+                                    },
+                                    leadingContent = {
+                                        if (selectionMode) {
+                                            Checkbox(checked = isSelected, onCheckedChange = { onToggleSelect(uriStr) })
+                                        } else {
+                                            Icon(Icons.Default.PlayCircleOutline, null, tint = MaxGreen, modifier = Modifier.size(34.dp))
+                                        }
+                                    },
+                                    trailingContent = {
+                                        when (viewMode) {
+                                            VideoViewMode.TRASH -> IconButton(onClick = { onRestoreFromTrash(video) }) {
+                                                Icon(Icons.Default.RestoreFromTrash, contentDescription = "Restore", tint = MaxGreen)
+                                            }
+                                            VideoViewMode.PRIVACY -> IconButton(onClick = { onUnhideFromPrivacy(video) }) {
+                                                Icon(Icons.Default.LockOpen, contentDescription = "Unhide", tint = MaxGreen)
+                                            }
+                                            else -> IconButton(onClick = { onAddToPlaylist(video) }) {
+                                                Icon(Icons.Default.PlaylistAdd, contentDescription = "Add to playlist")
+                                            }
+                                        }
+                                    }
+                                )
+                                if (progress > 0f) {
+                                    LinearProgressIndicator(
+                                        progress = { progress },
+                                        color = MaxGreen,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 16.dp)
+                                            .height(2.dp)
+                                    )
+                                }
+                            }
                         }
                     }
                 }
             }
         }
-    } else {
-        LazyColumn(modifier = modifier.fillMaxSize()) {
-            item {
-                LazyRow(
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    item {
-                        AssistChip(
-                            onClick = onShowAll,
-                            label = { Text("All Videos (${videos.size})") },
-                            leadingIcon = { Icon(Icons.Default.VideoLibrary, null, Modifier.size(18.dp)) }
-                        )
-                    }
-                    item {
-                        AssistChip(
-                            onClick = onShowRecent,
-                            label = { Text("Recent") },
-                            leadingIcon = { Icon(Icons.Default.History, null, Modifier.size(18.dp)) }
-                        )
-                    }
-                    item {
-                        AssistChip(
-                            onClick = onOpenStream,
-                            label = { Text("Network Stream") },
-                            leadingIcon = { Icon(Icons.Default.RssFeed, null, Modifier.size(18.dp)) }
-                        )
+
+        else -> {
+            LazyColumn(modifier = modifier.fillMaxSize()) {
+                // Quick Action Pills Row (matches XPlayer Video screen)
+                item {
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        item {
+                            AssistChip(
+                                onClick = { onChangeViewMode(VideoViewMode.ALL_VIDEOS) },
+                                label = { Text("All Videos (${libraryVideos.size})") },
+                                leadingIcon = { Icon(Icons.Default.VideoLibrary, null, Modifier.size(18.dp)) }
+                            )
+                        }
+                        item {
+                            AssistChip(
+                                onClick = onOpenDownloader,
+                                label = { Text("Downloader") },
+                                leadingIcon = { Icon(Icons.Default.Download, null, Modifier.size(18.dp)) }
+                            )
+                        }
+                        item {
+                            AssistChip(
+                                onClick = { onChangeViewMode(VideoViewMode.PRIVACY) },
+                                label = { Text("Privacy") },
+                                leadingIcon = { Icon(Icons.Default.Lock, null, Modifier.size(18.dp)) }
+                            )
+                        }
+                        item {
+                            AssistChip(
+                                onClick = { onChangeViewMode(VideoViewMode.TRASH) },
+                                label = { Text("Trash (${trashedVideos.size})") },
+                                leadingIcon = { Icon(Icons.Default.DeleteOutline, null, Modifier.size(18.dp)) }
+                            )
+                        }
+                        item {
+                            AssistChip(
+                                onClick = onOpenStream,
+                                label = { Text("Stream") },
+                                leadingIcon = { Icon(Icons.Default.RssFeed, null, Modifier.size(18.dp)) }
+                            )
+                        }
                     }
                 }
-            }
 
-            item {
-                Text(
-                    text = "${grouped.size} FOLDERS",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
-                )
-            }
-
-            if (recentVideos.isNotEmpty()) {
                 item {
-                    ListItem(
-                        headlineContent = { Text("Recent") },
-                        supportingContent = { Text("${recentVideos.size} recent videos", color = MaxGreen) },
-                        leadingContent = { Icon(Icons.Default.Schedule, null, modifier = Modifier.size(36.dp)) },
-                        modifier = Modifier.clickable { onShowRecent() }
+                    Text(
+                        text = "${groupedByFolder.size} FOLDERS",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
                     )
                 }
-            }
 
-            items(grouped.entries.toList()) { (folder, folderVideos) ->
-                ListItem(
-                    headlineContent = { Text(folder, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                    supportingContent = { Text("${folderVideos.size} videos") },
-                    leadingContent = { Icon(Icons.Default.Folder, null, modifier = Modifier.size(36.dp)) },
-                    modifier = Modifier.clickable { onSelectFolder(folder) }
-                )
+                if (recentVideos.isNotEmpty()) {
+                    item {
+                        ListItem(
+                            headlineContent = { Text("Recent") },
+                            supportingContent = { Text("${recentVideos.size} recent videos", color = MaxGreen) },
+                            leadingContent = { Icon(Icons.Default.Schedule, null, modifier = Modifier.size(36.dp)) },
+                            modifier = Modifier.clickable { onChangeViewMode(VideoViewMode.RECENT) }
+                        )
+                    }
+                }
+
+                items(groupedByFolder.entries.toList()) { (folder, folderVideos) ->
+                    ListItem(
+                        headlineContent = { Text(folder, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        supportingContent = { Text("${folderVideos.size} videos") },
+                        leadingContent = { Icon(Icons.Default.Folder, null, modifier = Modifier.size(36.dp)) },
+                        modifier = Modifier.clickable { onSelectFolder(folder) }
+                    )
+                }
+
+                item {
+                    ListItem(
+                        headlineContent = { Text("Directories") },
+                        supportingContent = { Text("Browse videos by storage path") },
+                        leadingContent = { Icon(Icons.Default.FolderSpecial, null, modifier = Modifier.size(36.dp)) },
+                        modifier = Modifier.clickable { onChangeViewMode(VideoViewMode.DIRECTORIES) }
+                    )
+                }
             }
         }
     }
@@ -513,7 +895,8 @@ private fun MusicTab(
     audios: List<AudioItem>,
     subTab: Int,
     onSubTabChange: (Int) -> Unit,
-    onOpenAudio: (AudioItem) -> Unit
+    onOpenAudio: (AudioItem) -> Unit,
+    onAddAudioToPlaylist: (AudioItem) -> Unit
 ) {
     val tabs = listOf("SONGS", "FOLDERS", "ALBUMS", "ARTISTS")
     Column(modifier = modifier.fillMaxSize()) {
@@ -534,6 +917,11 @@ private fun MusicTab(
                             headlineContent = { Text(track.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                             supportingContent = { Text("${track.artist} • ${MediaRepository.formatDuration(track.durationMs)}") },
                             leadingContent = { Icon(Icons.Default.MusicNote, null, tint = MaxGreen) },
+                            trailingContent = {
+                                IconButton(onClick = { onAddAudioToPlaylist(track) }) {
+                                    Icon(Icons.Default.PlaylistAdd, contentDescription = "Add to playlist")
+                                }
+                            },
                             modifier = Modifier.clickable { onOpenAudio(track) }
                         )
                     }
@@ -588,26 +976,39 @@ private fun PlaylistTab(
     playlists: List<UserPlaylist>,
     selectedPlaylistId: String?,
     videos: List<VideoItem>,
+    audios: List<AudioItem>,
     onSelectPlaylist: (String) -> Unit,
     onDeletePlaylist: (String) -> Unit,
-    onOpenVideo: (VideoItem, List<VideoItem>) -> Unit
+    onOpenVideo: (VideoItem, List<VideoItem>) -> Unit,
+    onOpenAudio: (AudioItem) -> Unit
 ) {
     val activePlaylist = playlists.firstOrNull { it.id == selectedPlaylistId }
     if (activePlaylist != null) {
         val videoMap = remember(videos) { videos.associateBy { it.uri.toString() } }
+        val audioMap = remember(audios) { audios.associateBy { it.uri.toString() } }
         val playlistVideos = activePlaylist.itemUris.mapNotNull { videoMap[it] }
-        if (playlistVideos.isEmpty()) {
-            Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text("No items in ${activePlaylist.name} yet. Tap + on any video to add it.")
+        val playlistAudios = activePlaylist.itemUris.mapNotNull { audioMap[it] }
+
+        if (playlistVideos.isEmpty() && playlistAudios.isEmpty()) {
+            Box(modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
+                Text("No items in ${activePlaylist.name} yet. Tap the playlist icon on any video or song to add it.")
             }
         } else {
             LazyColumn(modifier.fillMaxSize()) {
-                items(playlistVideos, key = { it.id }) { video ->
+                items(playlistVideos, key = { "v_${it.id}" }) { video ->
                     ListItem(
                         headlineContent = { Text(video.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                        supportingContent = { Text(MediaRepository.formatDuration(video.durationMs)) },
+                        supportingContent = { Text("Video • ${MediaRepository.formatDuration(video.durationMs)}") },
                         leadingContent = { Icon(Icons.Default.PlayCircleOutline, null, tint = MaxGreen) },
                         modifier = Modifier.clickable { onOpenVideo(video, playlistVideos) }
+                    )
+                }
+                items(playlistAudios, key = { "a_${it.id}" }) { track ->
+                    ListItem(
+                        headlineContent = { Text(track.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        supportingContent = { Text("Music • ${track.artist}") },
+                        leadingContent = { Icon(Icons.Default.MusicNote, null, tint = MaxGreen) },
+                        modifier = Modifier.clickable { onOpenAudio(track) }
                     )
                 }
             }

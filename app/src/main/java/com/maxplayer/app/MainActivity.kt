@@ -12,10 +12,12 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.annotation.OptIn
 import androidx.compose.runtime.*
 import androidx.core.content.ContextCompat
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import com.maxplayer.app.data.*
 import com.maxplayer.app.ui.screens.HomeScreen
@@ -49,6 +51,7 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    @OptIn(UnstableApi::class)
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
@@ -90,7 +93,6 @@ class MainActivity : ComponentActivity() {
                     )
                 }
 
-                // Built-in lightweight music player for the Music tab
                 val musicPlayer = remember { ExoPlayer.Builder(applicationContext).build() }
                 var playingAudio by remember { mutableStateOf<AudioItem?>(null) }
                 var isAudioPlaying by remember { mutableStateOf(false) }
@@ -164,6 +166,7 @@ class MainActivity : ComponentActivity() {
                                 settings = updated
                                 prefsManager.saveSettings(updated)
                             },
+                            onRescanMedia = { scanMedia() },
                             onBack = { showSettings = false }
                         )
                     }
@@ -177,6 +180,12 @@ class MainActivity : ComponentActivity() {
                             hasPermission = hasPermission,
                             playingAudio = playingAudio,
                             isAudioPlaying = isAudioPlaying,
+                            musicAudioSessionId = musicPlayer.audioSessionId,
+                            onHashPin = { pin -> prefsManager.hashPin(pin) },
+                            onUpdateSettings = { updated ->
+                                settings = updated
+                                prefsManager.saveSettings(updated)
+                            },
                             onToggleAudioPlayPause = {
                                 if (musicPlayer.isPlaying) musicPlayer.pause() else musicPlayer.play()
                             },
@@ -208,6 +217,9 @@ class MainActivity : ComponentActivity() {
                             },
                             onTogglePlaylistItem = { plId, uriStr ->
                                 playlists = prefsManager.toggleItemInPlaylist(plId, uriStr)
+                            },
+                            onAddItemsToPlaylist = { plId, uris ->
+                                playlists = prefsManager.addItemsToPlaylist(plId, uris)
                             },
                             onDeletePlaylist = { plId ->
                                 playlists = prefsManager.deletePlaylist(plId)

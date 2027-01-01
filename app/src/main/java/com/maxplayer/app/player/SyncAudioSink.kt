@@ -9,8 +9,8 @@ import androidx.media3.exoplayer.audio.ForwardingAudioSink
 import java.util.concurrent.atomic.AtomicLong
 
 /**
- * Adjusts the reported audio master clock by [offsetUsProvider] so video frames
- * stay aligned when source files have audio ahead of or behind video.
+ * Wraps Media3's AudioSink to shift the reported audio clock by [offsetUs].
+ * This compensates in real time when source files have audio ahead of or behind video.
  */
 @OptIn(UnstableApi::class)
 class OffsetAudioSink(
@@ -39,9 +39,6 @@ class OffsetAudioSink(
     }
 }
 
-/**
- * RenderersFactory used when real-time Audio Sync Offset is active.
- */
 @OptIn(UnstableApi::class)
 class SyncRenderersFactory(
     context: Context,

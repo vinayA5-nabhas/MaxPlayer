@@ -1,4 +1,4 @@
-name: Build & Release Max Player APKs
+name: Build & Release APKs
 
 on:
   push:
@@ -90,13 +90,13 @@ jobs:
           generate_release_notes: true
           body: |
             ### Downloads for Max Player ${{ env.TAG_NAME }}
-            Choose the APK built for your Android device architecture:
-            - **`arm64-v8a`** — Recommended for almost all modern Android phones (smallest download)
+            Choose the APK that matches your Android device architecture:
+            - **`arm64-v8a`** — Recommended for almost all modern Android phones (smallest size)
             - **`armeabi-v7a`** — Older 32-bit Android devices
             - **`x86_64`** — Android tablets, Chromebooks, and emulators
             - **`universal`** — Works on every Android device (larger file size)
 
-            Verify integrity with `SHA256SUMS.txt`.
+            Verify APK integrity with `SHA256SUMS.txt`.
           files: |
             release-apks/*.apk
             release-apks/SHA256SUMS.txt

@@ -7,6 +7,7 @@ data class VideoItem(
     val uri: Uri,
     val title: String,
     val folderName: String,
+    val relativePath: String,
     val durationMs: Long,
     val sizeBytes: Long,
     val dateAddedSec: Long,
@@ -48,6 +49,12 @@ enum class ResumeMode(val label: String) {
     START_OVER("Start from beginning")
 }
 
+enum class OrientationMode(val label: String) {
+    AUTO("Auto rotation"),
+    LANDSCAPE("Landscape"),
+    PORTRAIT("Portrait")
+}
+
 enum class SortMode(val label: String) {
     DATE_DESC("Newest first"),
     NAME_ASC("Name (A–Z)"),
@@ -55,11 +62,19 @@ enum class SortMode(val label: String) {
     DURATION_DESC("Longest first")
 }
 
+enum class SubtitleColorPreset(val label: String, val argb: Int) {
+    WHITE("White", 0xFFFFFFFF.toInt()),
+    YELLOW("Yellow", 0xFFFFEB3B.toInt()),
+    CYAN("Cyan", 0xFF00E5FF.toInt()),
+    GREEN("Green", 0xFF69F0AE.toInt())
+}
+
 data class AppSettings(
     val themeMode: AppThemeMode = AppThemeMode.DARK,
     val showHistory: Boolean = true,
     val showMusicTab: Boolean = true,
     val showStatusBarInPlayback: Boolean = true,
+    val orientationMode: OrientationMode = OrientationMode.AUTO,
     val resumeMode: ResumeMode = ResumeMode.ASK,
     val autoPlayNext: Boolean = true,
     val autoPip: Boolean = true,
@@ -67,16 +82,25 @@ data class AppSettings(
     val doubleTapSeek: Boolean = true,
     val longPressSpeed: Float = 2.0f,
     val longPressVibration: Boolean = true,
+    val tapRatioDirect: Boolean = true,
+    val rememberBackgroundPlay: Boolean = false,
     val rememberSpeed: Boolean = true,
     val rememberRatio: Boolean = true,
     val rememberBrightness: Boolean = true,
     val defaultDecoder: DecoderMode = DecoderMode.AUTO,
     val preferredAudioLang: String = "te",
     val subtitlesEnabled: Boolean = true,
+    val rememberSubtitleStyle: Boolean = true,
     val subtitleTextSizeSp: Float = 18f,
+    val subtitleColor: SubtitleColorPreset = SubtitleColorPreset.WHITE,
+    val subtitleBgOpaque: Boolean = true,
     val preferredSubtitleLang: String = "en",
     val savedSpeed: Float = 1.0f,
     val savedResizeMode: Int = 0,
     val savedBrightness: Float = -1f,
-    val excludedFolders: Set<String> = emptySet()
+    val savedBackgroundPlay: Boolean = false,
+    val excludedFolders: Set<String> = emptySet(),
+    val privateUris: Set<String> = emptySet(),
+    val trashedUris: Set<String> = emptySet(),
+    val privacyPinHash: String = ""
 )

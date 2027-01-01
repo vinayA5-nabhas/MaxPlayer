@@ -3,12 +3,18 @@ package com.maxplayer.app.data
 import android.content.Context
 import org.json.JSONArray
 import org.json.JSONObject
+import java.security.MessageDigest
 import java.util.UUID
 
 class PreferencesManager(context: Context) {
 
     private val prefs = context.getSharedPreferences("max_player_prefs", Context.MODE_PRIVATE)
     private val historyPrefs = context.getSharedPreferences("max_player_history", Context.MODE_PRIVATE)
+
+    fun hashPin(pin: String): String {
+        val bytes = MessageDigest.getInstance("SHA-256").digest("maxplayer_pin:$pin".toByteArray())
+        return bytes.joinToString("") { "%02x".format(it) }
+    }
 
     fun loadSettings(): AppSettings {
         val theme = runCatching {
@@ -19,15 +25,24 @@ class PreferencesManager(context: Context) {
             ResumeMode.valueOf(prefs.getString("resume_mode", ResumeMode.ASK.name)!!)
         }.getOrDefault(ResumeMode.ASK)
 
+        val orientation = runCatching {
+            OrientationMode.valueOf(prefs.getString("orientation_mode", OrientationMode.AUTO.name)!!)
+        }.getOrDefault(OrientationMode.AUTO)
+
         val decoder = runCatching {
             DecoderMode.valueOf(prefs.getString("default_decoder", DecoderMode.AUTO.name)!!)
         }.getOrDefault(DecoderMode.AUTO)
+
+        val subColor = runCatching {
+            SubtitleColorPreset.valueOf(prefs.getString("subtitle_color", SubtitleColorPreset.WHITE.name)!!)
+        }.getOrDefault(SubtitleColorPreset.WHITE)
 
         return AppSettings(
             themeMode = theme,
             showHistory = prefs.getBoolean("show_history", true),
             showMusicTab = prefs.getBoolean("show_music_tab", true),
             showStatusBarInPlayback = prefs.getBoolean("show_status_bar", true),
+            orientationMode = orientation,
             resumeMode = resume,
             autoPlayNext = prefs.getBoolean("auto_play_next", true),
             autoPip = prefs.getBoolean("auto_pip", true),
@@ -35,18 +50,27 @@ class PreferencesManager(context: Context) {
             doubleTapSeek = prefs.getBoolean("double_tap_seek", true),
             longPressSpeed = prefs.getFloat("long_press_speed", 2.0f),
             longPressVibration = prefs.getBoolean("long_press_vibration", true),
+            tapRatioDirect = prefs.getBoolean("tap_ratio_direct", true),
+            rememberBackgroundPlay = prefs.getBoolean("remember_bg_play", false),
             rememberSpeed = prefs.getBoolean("remember_speed", true),
             rememberRatio = prefs.getBoolean("remember_ratio", true),
             rememberBrightness = prefs.getBoolean("remember_brightness", true),
             defaultDecoder = decoder,
             preferredAudioLang = prefs.getString("preferred_audio_lang", "te") ?: "te",
             subtitlesEnabled = prefs.getBoolean("subtitles_enabled", true),
+            rememberSubtitleStyle = prefs.getBoolean("remember_subtitle_style", true),
             subtitleTextSizeSp = prefs.getFloat("subtitle_text_size", 18f),
+            subtitleColor = subColor,
+            subtitleBgOpaque = prefs.getBoolean("subtitle_bg_opaque", true),
             preferredSubtitleLang = prefs.getString("preferred_subtitle_lang", "en") ?: "en",
             savedSpeed = prefs.getFloat("saved_speed", 1.0f),
             savedResizeMode = prefs.getInt("saved_resize_mode", 0),
             savedBrightness = prefs.getFloat("saved_brightness", -1f),
-            excludedFolders = prefs.getStringSet("excluded_folders", emptySet())?.toSet() ?: emptySet()
+            savedBackgroundPlay = prefs.getBoolean("saved_bg_play", false),
+            excludedFolders = prefs.getStringSet("excluded_folders", emptySet())?.toSet() ?: emptySet(),
+            privateUris = prefs.getStringSet("private_uris", emptySet())?.toSet() ?: emptySet(),
+            trashedUris = prefs.getStringSet("trashed_uris", emptySet())?.toSet() ?: emptySet(),
+            privacyPinHash = prefs.getString("privacy_pin_hash", "") ?: ""
         )
     }
 
@@ -56,6 +80,7 @@ class PreferencesManager(context: Context) {
             .putBoolean("show_history", settings.showHistory)
             .putBoolean("show_music_tab", settings.showMusicTab)
             .putBoolean("show_status_bar", settings.showStatusBarInPlayback)
+            .putString("orientation_mode", settings.orientationMode.name)
             .putString("resume_mode", settings.resumeMode.name)
             .putBoolean("auto_play_next", settings.autoPlayNext)
             .putBoolean("auto_pip", settings.autoPip)
@@ -63,24 +88,32 @@ class PreferencesManager(context: Context) {
             .putBoolean("double_tap_seek", settings.doubleTapSeek)
             .putFloat("long_press_speed", settings.longPressSpeed)
             .putBoolean("long_press_vibration", settings.longPressVibration)
+            .putBoolean("tap_ratio_direct", settings.tapRatioDirect)
+            .putBoolean("remember_bg_play", settings.rememberBackgroundPlay)
             .putBoolean("remember_speed", settings.rememberSpeed)
             .putBoolean("remember_ratio", settings.rememberRatio)
             .putBoolean("remember_brightness", settings.rememberBrightness)
             .putString("default_decoder", settings.defaultDecoder.name)
             .putString("preferred_audio_lang", settings.preferredAudioLang)
             .putBoolean("subtitles_enabled", settings.subtitlesEnabled)
+            .putBoolean("remember_subtitle_style", settings.rememberSubtitleStyle)
             .putFloat("subtitle_text_size", settings.subtitleTextSizeSp)
+            .putString("subtitle_color", settings.subtitleColor.name)
+            .putBoolean("subtitle_bg_opaque", settings.subtitleBgOpaque)
             .putString("preferred_subtitle_lang", settings.preferredSubtitleLang)
             .putFloat("saved_speed", settings.savedSpeed)
             .putInt("saved_resize_mode", settings.savedResizeMode)
             .putFloat("saved_brightness", settings.savedBrightness)
+            .putBoolean("saved_bg_play", settings.savedBackgroundPlay)
             .putStringSet("excluded_folders", settings.excludedFolders)
+            .putStringSet("private_uris", settings.privateUris)
+            .putStringSet("trashed_uris", settings.trashedUris)
+            .putString("privacy_pin_hash", settings.privacyPinHash)
             .apply()
     }
 
     fun savePlaybackPosition(uriString: String, positionMs: Long, durationMs: Long) {
         if (durationMs <= 0L) return
-        // Clear resume position if video is > 96% finished
         val stored = if (positionMs > (durationMs * 0.96).toLong()) 0L else positionMs
         historyPrefs.edit().putLong("pos_$uriString", stored).apply()
     }
@@ -151,15 +184,19 @@ class PreferencesManager(context: Context) {
     fun toggleItemInPlaylist(playlistId: String, uriString: String): List<UserPlaylist> {
         val current = loadPlaylists().map { pl ->
             if (pl.id == playlistId) {
-                val updated = if (uriString in pl.itemUris) {
-                    pl.itemUris - uriString
-                } else {
-                    pl.itemUris + uriString
-                }
+                val updated = if (uriString in pl.itemUris) pl.itemUris - uriString else pl.itemUris + uriString
                 pl.copy(itemUris = updated)
-            } else {
-                pl
-            }
+            } else pl
+        }
+        savePlaylists(current)
+        return current
+    }
+
+    fun addItemsToPlaylist(playlistId: String, uris: Collection<String>): List<UserPlaylist> {
+        val current = loadPlaylists().map { pl ->
+            if (pl.id == playlistId) {
+                pl.copy(itemUris = (pl.itemUris + uris).distinct())
+            } else pl
         }
         savePlaylists(current)
         return current

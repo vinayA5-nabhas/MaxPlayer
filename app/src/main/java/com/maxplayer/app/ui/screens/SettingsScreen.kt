@@ -1,5 +1,7 @@
 package com.maxplayer.app.ui.screens
 
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -10,6 +12,7 @@ import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.maxplayer.app.BuildConfig
 import com.maxplayer.app.data.*
@@ -21,8 +24,10 @@ fun SettingsScreen(
     settings: AppSettings,
     allFolders: List<String>,
     onUpdateSettings: (AppSettings) -> Unit,
+    onRescanMedia: () -> Unit,
     onBack: () -> Unit
 ) {
+    val context = LocalContext.current
     var activeSection by remember { mutableStateOf("ROOT") }
 
     Scaffold(
@@ -55,9 +60,7 @@ fun SettingsScreen(
                 item {
                     ListItem(
                         headlineContent = { Text("Manage scan list") },
-                        supportingContent = {
-                            Text("${settings.excludedFolders.size} folders hidden")
-                        },
+                        supportingContent = { Text("${settings.excludedFolders.size} folder(s) hidden") },
                         leadingContent = { Icon(Icons.Default.FolderOff, null, tint = MaxGreen) },
                         modifier = Modifier.clickable { activeSection = "SCAN_LIST" }
                     )
@@ -81,7 +84,7 @@ fun SettingsScreen(
                 item {
                     ListItem(
                         headlineContent = { Text("General") },
-                        supportingContent = { Text("Watch history, About, Version") },
+                        supportingContent = { Text("Show history, Feedback, GitHub, Version") },
                         leadingContent = { Icon(Icons.Default.PhoneAndroid, null) },
                         modifier = Modifier.clickable { activeSection = "GENERAL" }
                     )
@@ -89,7 +92,7 @@ fun SettingsScreen(
                 item {
                     ListItem(
                         headlineContent = { Text("Video") },
-                        supportingContent = { Text("Playback, Gestures, Decoder, Audio language") },
+                        supportingContent = { Text("Display, Orientation, Playback, Gestures, Decoder") },
                         leadingContent = { Icon(Icons.Default.SmartDisplay, null) },
                         modifier = Modifier.clickable { activeSection = "VIDEO" }
                     )
@@ -97,7 +100,7 @@ fun SettingsScreen(
                 item {
                     ListItem(
                         headlineContent = { Text("Music") },
-                        supportingContent = { Text("Show music tab") },
+                        supportingContent = { Text("Show music, Scan music") },
                         leadingContent = { Icon(Icons.Default.MusicNote, null) },
                         modifier = Modifier.clickable { activeSection = "AUDIO" }
                     )
@@ -105,7 +108,7 @@ fun SettingsScreen(
                 item {
                     ListItem(
                         headlineContent = { Text("Subtitle") },
-                        supportingContent = { Text("Subtitle rendering, size, preferred language") },
+                        supportingContent = { Text("Subtitle rendering, Remember customization, Language") },
                         leadingContent = { Icon(Icons.Default.Subtitles, null) },
                         modifier = Modifier.clickable { activeSection = "SUBTITLE" }
                     )
@@ -115,16 +118,45 @@ fun SettingsScreen(
             "GENERAL" -> LazyColumn(modifier = Modifier.padding(padding)) {
                 item {
                     SwitchSettingItem(
-                        title = "Show watch history",
-                        subtitle = "Display resume progress bars on videos",
+                        title = "Show history",
+                        subtitle = "Show watch progress bars on videos",
                         checked = settings.showHistory,
                         onCheckedChange = { onUpdateSettings(settings.copy(showHistory = it)) }
                     )
                 }
+                item { SectionHeader("About") }
                 item {
                     ListItem(
-                        headlineContent = { Text("Max Player Version") },
-                        supportingContent = { Text("${BuildConfig.VERSION_NAME} • Open Source & Ad-Free") }
+                        headlineContent = { Text("Report bugs & Feedback") },
+                        supportingContent = { Text("Open GitHub Issues (vinayA5-nabhas/MaxPlayer)") },
+                        leadingContent = { Icon(Icons.Default.BugReport, null) },
+                        modifier = Modifier.clickable {
+                            runCatching {
+                                context.startActivity(
+                                    Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/vinayA5-nabhas/MaxPlayer/issues"))
+                                )
+                            }
+                        }
+                    )
+                }
+                item {
+                    ListItem(
+                        headlineContent = { Text("Source Code & Updates") },
+                        supportingContent = { Text("https://github.com/vinayA5-nabhas/MaxPlayer") },
+                        leadingContent = { Icon(Icons.Default.Code, null) },
+                        modifier = Modifier.clickable {
+                            runCatching {
+                                context.startActivity(
+                                    Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/vinayA5-nabhas/MaxPlayer"))
+                                )
+                            }
+                        }
+                    )
+                }
+                item {
+                    ListItem(
+                        headlineContent = { Text("Version") },
+                        supportingContent = { Text("${BuildConfig.VERSION_NAME} • Open Source (GPL-3.0) • Ad-Free") }
                     )
                 }
             }
@@ -134,9 +166,23 @@ fun SettingsScreen(
                 item {
                     SwitchSettingItem(
                         title = "Show status bar during playback",
-                        subtitle = "Clock & battery level inside player",
+                        subtitle = "Clock, battery level, and remaining time",
                         checked = settings.showStatusBarInPlayback,
                         onCheckedChange = { onUpdateSettings(settings.copy(showStatusBarInPlayback = it)) }
+                    )
+                }
+                item {
+                    ListItem(
+                        headlineContent = { Text("Screen orientation") },
+                        supportingContent = { Text(settings.orientationMode.label) },
+                        modifier = Modifier.clickable {
+                            val next = when (settings.orientationMode) {
+                                OrientationMode.AUTO -> OrientationMode.LANDSCAPE
+                                OrientationMode.LANDSCAPE -> OrientationMode.PORTRAIT
+                                OrientationMode.PORTRAIT -> OrientationMode.AUTO
+                            }
+                            onUpdateSettings(settings.copy(orientationMode = next))
+                        }
                     )
                 }
                 item { SectionHeader("Playback") }
@@ -156,8 +202,8 @@ fun SettingsScreen(
                 }
                 item {
                     SwitchSettingItem(
-                        title = "Auto miniplayer (PiP)",
-                        subtitle = "Continue playing in floating window when leaving app",
+                        title = "Auto miniplayer",
+                        subtitle = "Continue playing videos in a floating PiP window when switching apps",
                         checked = settings.autoPip,
                         onCheckedChange = { onUpdateSettings(settings.copy(autoPip = it)) }
                     )
@@ -165,7 +211,7 @@ fun SettingsScreen(
                 item {
                     SwitchSettingItem(
                         title = "Auto play next",
-                        subtitle = "Automatically play the next video in folder",
+                        subtitle = "Automatically play the next video when the current one ends",
                         checked = settings.autoPlayNext,
                         onCheckedChange = { onUpdateSettings(settings.copy(autoPlayNext = it)) }
                     )
@@ -189,7 +235,7 @@ fun SettingsScreen(
                 item {
                     SwitchSettingItem(
                         title = "Double tap to fast forward / rewind",
-                        subtitle = "Tap left or right half of screen",
+                        subtitle = "Double-tap left or right side of video",
                         checked = settings.doubleTapSeek,
                         onCheckedChange = { onUpdateSettings(settings.copy(doubleTapSeek = it)) }
                     )
@@ -210,13 +256,29 @@ fun SettingsScreen(
                 }
                 item {
                     SwitchSettingItem(
-                        title = "Long-press vibration",
-                        subtitle = "Haptic feedback when boosting speed",
+                        title = "Long press vibration",
+                        subtitle = "Vibrate briefly when activating speed boost",
                         checked = settings.longPressVibration,
                         onCheckedChange = { onUpdateSettings(settings.copy(longPressVibration = it)) }
                     )
                 }
+                item {
+                    SwitchSettingItem(
+                        title = "Tap ratios to switch directly",
+                        subtitle = "Off = open Aspect Ratio menu on tap",
+                        checked = settings.tapRatioDirect,
+                        onCheckedChange = { onUpdateSettings(settings.copy(tapRatioDirect = it)) }
+                    )
+                }
                 item { SectionHeader("Memory") }
+                item {
+                    SwitchSettingItem(
+                        title = "Remember background play",
+                        subtitle = "Keep background play preference across sessions",
+                        checked = settings.rememberBackgroundPlay,
+                        onCheckedChange = { onUpdateSettings(settings.copy(rememberBackgroundPlay = it)) }
+                    )
+                }
                 item {
                     SwitchSettingItem(
                         title = "Remember ratio",
@@ -236,7 +298,7 @@ fun SettingsScreen(
                 item {
                     SwitchSettingItem(
                         title = "Remember brightness",
-                        subtitle = "Keep player screen brightness level",
+                        subtitle = "Keep screen brightness level inside player",
                         checked = settings.rememberBrightness,
                         onCheckedChange = { onUpdateSettings(settings.copy(rememberBrightness = it)) }
                     )
@@ -275,9 +337,17 @@ fun SettingsScreen(
                 item {
                     SwitchSettingItem(
                         title = "Show music",
-                        subtitle = "Enable Music tab and audio library scanner",
+                        subtitle = "Support music player & playlist",
                         checked = settings.showMusicTab,
                         onCheckedChange = { onUpdateSettings(settings.copy(showMusicTab = it)) }
+                    )
+                }
+                item {
+                    ListItem(
+                        headlineContent = { Text("Scan music") },
+                        supportingContent = { Text("Refresh local audio tracks from storage") },
+                        leadingContent = { Icon(Icons.Default.Refresh, null, tint = MaxGreen) },
+                        modifier = Modifier.clickable { onRescanMedia() }
                     )
                 }
             }
@@ -286,14 +356,22 @@ fun SettingsScreen(
                 item {
                     SwitchSettingItem(
                         title = "Subtitle",
-                        subtitle = "Enable subtitle features (ASS/SSA via libass, SRT, VTT)",
+                        subtitle = "Enable subtitle features (ASS/SSA via libass, SRT, VTT, PGS)",
                         checked = settings.subtitlesEnabled,
                         onCheckedChange = { onUpdateSettings(settings.copy(subtitlesEnabled = it)) }
                     )
                 }
                 item {
+                    SwitchSettingItem(
+                        title = "Remember subtitle customization",
+                        subtitle = "Remember subtitle size, color, and background for all videos",
+                        checked = settings.rememberSubtitleStyle,
+                        onCheckedChange = { onUpdateSettings(settings.copy(rememberSubtitleStyle = it)) }
+                    )
+                }
+                item {
                     ListItem(
-                        headlineContent = { Text("Subtitle text size") },
+                        headlineContent = { Text("Subtitle size") },
                         supportingContent = { Text("${settings.subtitleTextSizeSp.toInt()} sp") },
                         modifier = Modifier.clickable {
                             val next = when (settings.subtitleTextSizeSp.toInt()) {
@@ -304,6 +382,25 @@ fun SettingsScreen(
                             }
                             onUpdateSettings(settings.copy(subtitleTextSizeSp = next))
                         }
+                    )
+                }
+                item {
+                    ListItem(
+                        headlineContent = { Text("Subtitle color") },
+                        supportingContent = { Text(settings.subtitleColor.label) },
+                        modifier = Modifier.clickable {
+                            val all = SubtitleColorPreset.entries
+                            val next = all[(all.indexOf(settings.subtitleColor) + 1) % all.size]
+                            onUpdateSettings(settings.copy(subtitleColor = next))
+                        }
+                    )
+                }
+                item {
+                    SwitchSettingItem(
+                        title = "Subtitle background box",
+                        subtitle = "Dark semi-transparent backdrop behind captions",
+                        checked = settings.subtitleBgOpaque,
+                        onCheckedChange = { onUpdateSettings(settings.copy(subtitleBgOpaque = it)) }
                     )
                 }
                 item {
