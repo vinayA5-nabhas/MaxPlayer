@@ -54,6 +54,7 @@ import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.outlined.Subtitles
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -64,6 +65,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
@@ -198,9 +200,7 @@ fun PlayerScreen(
         onVideoPlayed(mediaUri.toString())
     }
 
-    // A-B Repeat & Sleep Timer
-    var abPointA by remember { mutableStateOf<Long?>(null) }
-    var abPointB by remember { mutableStateOf<Long?>(null) }
+    // Sleep Timer
     var sleepTimerEndMs by remember { mutableStateOf<Long?>(null) }
 
     // Dialog & HUD states
@@ -422,8 +422,6 @@ fun PlayerScreen(
             override fun onPlaybackStateChanged(playbackState: Int) {
                 if (playbackState == Player.STATE_ENDED && settings.autoPlayNext && currentIndex < queue.lastIndex) {
                     seekOnRebuildMs = 0L
-                    abPointA = null
-                    abPointB = null
                     currentIndex += 1
                 }
             }
@@ -464,8 +462,8 @@ fun PlayerScreen(
         }
     }
 
-    // Poll seekbar, A-B Repeat loop, Sleep Timer, and status bar clock/battery
-    LaunchedEffect(exoPlayer, abPointA, abPointB, sleepTimerEndMs) {
+    // Poll seekbar, Sleep Timer, and status bar clock/battery
+    LaunchedEffect(exoPlayer, sleepTimerEndMs) {
         val clockFormat = SimpleDateFormat("h:mm a", Locale.getDefault())
         val bm = context.getSystemService(Context.BATTERY_SERVICE) as BatteryManager
         while (true) {
@@ -476,11 +474,6 @@ fun PlayerScreen(
             currentClock = clockFormat.format(Date())
             batteryPct = bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY).coerceIn(0, 100)
 
-            val pointA = abPointA
-            val pointB = abPointB
-            if (pointA != null && pointB != null && pointB > pointA && positionMs >= pointB) {
-                exoPlayer.seekTo(pointA)
-            }
 
             val endAt = sleepTimerEndMs
             if (endAt != null && System.currentTimeMillis() >= endAt) {
@@ -954,7 +947,7 @@ fun PlayerScreen(
             isWide -> 20.dp
             else -> 12.dp
         }
-        val topActionSize = if (isCompactPhone) 34.dp else 40.dp
+        val topActionSize = if (isCompactPhone) 36.dp else 40.dp
         val quickButtonSize = when {
             screenWidth >= 800.dp -> 48.dp
             isWide -> 44.dp
@@ -1362,64 +1355,70 @@ fun PlayerScreen(
                                 modifier = Modifier.weight(1f)
                             )
 
-                            Spacer(Modifier.width(6.dp))
+                            Spacer(Modifier.width(8.dp))
 
-                            // Compact Decoder Chip (HW+ / HW / SW)
-                            Surface(
-                                onClick = {
-                                    seekOnRebuildMs = exoPlayer.currentPosition.coerceAtLeast(0L)
-                                    decoderMode = when (decoderMode) {
-                                        DecoderMode.AUTO -> DecoderMode.SW
-                                        DecoderMode.SW -> DecoderMode.HW
-                                        DecoderMode.HW -> DecoderMode.AUTO
-                                    }
-                                    statusBanner = "Decoder: ${decoderMode.label}"
-                                },
-                                shape = RoundedCornerShape(6.dp),
-                                color = Color.Transparent,
-                                border = BorderStroke(1.2.dp, Color.White.copy(alpha = 0.85f))
+                            // Unified, evenly aligned borderless Top-Right Action Bar
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(if (isCompactPhone) 2.dp else 4.dp)
                             ) {
-                                Text(
-                                    text = if (decoderMode == DecoderMode.SW) "SW" else decoderMode.label,
-                                    color = if (decoderMode == DecoderMode.SW) MaxGreen else Color.White,
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                )
-                            }
+                                // Borderless Decoder Toggle (HW+ / HW / SW) matching the height & alignment of icons
+                                Box(
+                                    modifier = Modifier
+                                        .height(topActionSize)
+                                        .widthIn(min = topActionSize)
+                                        .clip(CircleShape)
+                                        .clickable {
+                                            seekOnRebuildMs = exoPlayer.currentPosition.coerceAtLeast(0L)
+                                            decoderMode = when (decoderMode) {
+                                                DecoderMode.AUTO -> DecoderMode.SW
+                                                DecoderMode.SW -> DecoderMode.HW
+                                                DecoderMode.HW -> DecoderMode.AUTO
+                                            }
+                                            statusBanner = "Decoder: ${decoderMode.label}"
+                                        }
+                                        .padding(horizontal = 6.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = if (decoderMode == DecoderMode.SW) "SW" else decoderMode.label,
+                                        color = if (decoderMode == DecoderMode.SW) MaxGreen else Color.White,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1
+                                    )
+                                }
 
-                            Spacer(Modifier.width(4.dp))
-
-                            TopHeaderIcon(
-                                icon = Icons.Default.Audiotrack,
-                                contentDescription = "Audio Track",
-                                size = topActionSize,
-                                onClick = { activeTrackDialog = C.TRACK_TYPE_AUDIO }
-                            )
-
-                            TopHeaderIcon(
-                                icon = Icons.Default.Subtitles,
-                                contentDescription = "Subtitles",
-                                size = topActionSize,
-                                onClick = { activeTrackDialog = C.TRACK_TYPE_TEXT }
-                            )
-
-                            if (isWide) {
                                 TopHeaderIcon(
-                                    icon = Icons.AutoMirrored.Filled.PlaylistPlay,
-                                    contentDescription = "Queue",
+                                    icon = Icons.Default.Audiotrack,
+                                    contentDescription = "Audio Track",
                                     size = topActionSize,
-                                    onClick = { showQueueDialog = true }
+                                    onClick = { activeTrackDialog = C.TRACK_TYPE_AUDIO }
                                 )
-                            }
 
-                            Box {
                                 TopHeaderIcon(
-                                    icon = Icons.Default.MoreVert,
-                                    contentDescription = "More",
+                                    icon = Icons.Outlined.Subtitles,
+                                    contentDescription = "Subtitles",
                                     size = topActionSize,
-                                    onClick = { showOverflowMenu = true }
+                                    onClick = { activeTrackDialog = C.TRACK_TYPE_TEXT }
                                 )
+
+                                if (isWide) {
+                                    TopHeaderIcon(
+                                        icon = Icons.AutoMirrored.Filled.PlaylistPlay,
+                                        contentDescription = "Queue",
+                                        size = topActionSize,
+                                        onClick = { showQueueDialog = true }
+                                    )
+                                }
+
+                                Box {
+                                    TopHeaderIcon(
+                                        icon = Icons.Default.MoreVert,
+                                        contentDescription = "More",
+                                        size = topActionSize,
+                                        onClick = { showOverflowMenu = true }
+                                    )
                                 DropdownMenu(
                                     expanded = showOverflowMenu,
                                     onDismissRequest = { showOverflowMenu = false }
@@ -1444,11 +1443,12 @@ fun PlayerScreen(
                                         leadingIcon = { Icon(Icons.Default.Bedtime, null) },
                                         onClick = { showOverflowMenu = false; showSleepDialog = true }
                                     )
-                                    DropdownMenuItem(
-                                        text = { Text("Media info") },
-                                        leadingIcon = { Icon(Icons.Default.Info, null) },
-                                        onClick = { showOverflowMenu = false; showMediaInfoDialog = true }
-                                    )
+                                        DropdownMenuItem(
+                                            text = { Text("Media info") },
+                                            leadingIcon = { Icon(Icons.Default.Info, null) },
+                                            onClick = { showOverflowMenu = false; showMediaInfoDialog = true }
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -1461,7 +1461,7 @@ fun PlayerScreen(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .padding(horizontal = 2.dp),
-                                horizontalArrangement = Arrangement.spacedBy(if (isCompactPhone) 10.dp else 14.dp),
+                                horizontalArrangement = Arrangement.spacedBy(if (isCompactPhone) 8.dp else 12.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 CircleToolButton(
@@ -1483,6 +1483,17 @@ fun PlayerScreen(
                                         exoPlayer.volume = if (isMuted) 0f else 1f
                                     }
                                 )
+                                CirclePainterToolButton(
+                                    painter = painterResource(id = R.drawable.ic_volume_boost),
+                                    contentDescription = "Volume Boost",
+                                    size = quickButtonSize,
+                                    active = settings.volumeBoostEnabled,
+                                    onClick = {
+                                        val nextEnabled = !settings.volumeBoostEnabled
+                                        onUpdateSettings(settings.copy(volumeBoostEnabled = nextEnabled))
+                                        statusBanner = if (nextEnabled) "Volume Boost On" else "Volume Boost Off"
+                                    }
+                                )
                                 CircleToolButton(
                                     icon = Icons.Default.Headphones,
                                     contentDescription = "Background Play",
@@ -1497,7 +1508,7 @@ fun PlayerScreen(
                                         statusBanner = if (isBackgroundPlay) "Background audio enabled" else "Background audio disabled"
                                     }
                                 )
-                                // Speed Circular Badge (green highlight when != 1.0x, matching reference 1.25X)
+                                // Speed Circular Badge (green highlight when != 1.0x)
                                 Box(
                                     modifier = Modifier
                                         .size(quickButtonSize)
@@ -1547,33 +1558,6 @@ fun PlayerScreen(
                                     onClick = { isNightMode = !isNightMode }
                                 )
                                 LabeledCircleTool(
-                                    icon = Icons.Default.Repeat,
-                                    label = when {
-                                        abPointA == null -> "A-B Repeat"
-                                        abPointB == null -> "Set B"
-                                        else -> "Loop On"
-                                    },
-                                    size = quickButtonSize,
-                                    active = abPointA != null,
-                                    onClick = {
-                                        when {
-                                            abPointA == null -> {
-                                                abPointA = exoPlayer.currentPosition
-                                                statusBanner = "A-B Repeat: Point A set"
-                                            }
-                                            abPointB == null -> {
-                                                abPointB = exoPlayer.currentPosition
-                                                statusBanner = "A-B Repeat: Looping active"
-                                            }
-                                            else -> {
-                                                abPointA = null
-                                                abPointB = null
-                                                statusBanner = "A-B Repeat cleared"
-                                            }
-                                        }
-                                    }
-                                )
-                                LabeledCircleTool(
                                     icon = Icons.Default.PictureInPictureAlt,
                                     label = "Pop-up",
                                     size = quickButtonSize,
@@ -1591,8 +1575,8 @@ fun PlayerScreen(
                                         showEqualizerDialog = true
                                     }
                                 )
-                                LabeledCircleTool(
-                                    icon = Icons.AutoMirrored.Filled.VolumeUp,
+                                LabeledPainterCircleTool(
+                                    painter = painterResource(id = R.drawable.ic_volume_boost),
                                     label = "Vol Boost",
                                     size = quickButtonSize,
                                     active = settings.volumeBoostEnabled,
@@ -2251,7 +2235,63 @@ private fun TopHeaderIcon(
             imageVector = icon,
             contentDescription = contentDescription,
             tint = Color.White,
-            modifier = Modifier.size(21.dp)
+            modifier = Modifier.size(22.dp)
+        )
+    }
+}
+
+@Composable
+private fun CirclePainterToolButton(
+    painter: Painter,
+    contentDescription: String,
+    size: Dp,
+    active: Boolean,
+    onClick: () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .size(size)
+            .clip(CircleShape)
+            .background(if (active) MaxGreen else Color.White.copy(alpha = 0.14f))
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            painter = painter,
+            contentDescription = contentDescription,
+            tint = Color.White,
+            modifier = Modifier.size(20.dp)
+        )
+    }
+}
+
+@Composable
+private fun LabeledPainterCircleTool(
+    painter: Painter,
+    label: String,
+    size: Dp,
+    active: Boolean,
+    onClick: () -> Unit
+) {
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = Modifier.width(64.dp)
+    ) {
+        CirclePainterToolButton(
+            painter = painter,
+            contentDescription = label,
+            size = size,
+            active = active,
+            onClick = onClick
+        )
+        Spacer(Modifier.height(4.dp))
+        Text(
+            text = label,
+            color = if (active) MaxGreen else Color.White.copy(alpha = 0.9f),
+            fontSize = 11.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center
         )
     }
 }

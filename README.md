@@ -26,7 +26,7 @@
 - **Reliable Playback:** Media3 + NextLib (`FFmpeg`, `dav1d`, `libass`) with automatic `HW+ → SW` fallback on decoder errors or heavy frame drops, plus live **A/V Sync (`±2000 ms`)** and clock re-sync.
 - **Smart Gestures & Lock:** Swipe left for brightness, right for volume, horizontal to seek, **double-tap left/right to rewind/forward** when unlocked, YouTube-style **long-press 2x speed**, **double-tap to play/pause when locked**, and an **auto-hiding lock button** that reappears on single tap.
 - **Subtitles & Audio:** Viewport-bound subtitles that never clip across aspect ratios (`Fit` / `Crop` / `Stretch`), external `.srt`/`.ass`/`.vtt` loader, custom styling, 38+ General/Audio/Subtitle languages with smart default fallback.
-- **Pro Tools:** Locked horizontal/vertical orientation memory, resume prompt with *Remember my choice*, PiP (Auto Miniplayer), Background Play, Night Mode, A-B Repeat, Mirror, Full 5-Band Equalizer (On/Off, Presets, Reverb, Bass Boost, Virtualizer), PiP Play/Pause & Auto-Pause on close, Sleep Timer, Queue Drawer, and Screenshot capture.
+- **Pro Tools:** Locked horizontal/vertical orientation memory, resume prompt with *Remember my choice*, PiP (Auto Miniplayer), Background Play, Night Mode, Volume Boost, Full 5-Band Equalizer (On/Off, Presets, Reverb, Bass Boost, Virtualizer), PiP Play/Pause & Auto-Pause on close, Sleep Timer, Queue Drawer, and Screenshot capture.
 - **Full Media Library:** Instant cached launch with splash animation & silent background full-storage scan (`All files access`), pull-to-refresh, smart non-black video thumbnails, 48-hour `NEW` badge (cleared on playback), Directories, Direct Downloader, Network Streams, Music player, Playlists, and PIN-protected Privacy Vault.
 
 ## Release Build

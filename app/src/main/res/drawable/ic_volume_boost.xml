@@ -1,0 +1,14 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- Speaker cone -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M2,9v6h4l5,5V4L6,9H2z" />
+    <!-- Plus (+) boost symbol -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M17,8h2v3h3v2h-3v3h-2v-3h-3v-2h3V8z" />
+</vector>
