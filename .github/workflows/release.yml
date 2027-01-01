@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       version_name:
-        description: 'Release version (e.g. 1.0.6)'
+        description: 'Release version (e.g. 1.0.9)'
         required: true
-        default: '1.0.6'
+        default: '1.0.9'
 
 permissions:
   contents: write
@@ -42,22 +42,35 @@ jobs:
           if [ -n "$SECRET_KEYSTORE_B64" ]; then
             echo "Using permanent release keystore from GitHub Secrets."
             echo "$SECRET_KEYSTORE_B64" | tr -d '\n\r ' | base64 --decode > "${{ github.workspace }}/release.keystore"
+            KS_PASS="${SECRET_KEYSTORE_PASS:-MaxPlayerReleaseKey2027}"
+            KS_ALIAS="${SECRET_KEY_ALIAS:-maxplayer}"
+            KS_KEY_PASS="${SECRET_KEY_PASS:-$KS_PASS}"
+
+            # Verify keystore opens cleanly and extract certificate SHA-256 fingerprint
+            CERT_SHA256=$(keytool -list -v -keystore "${{ github.workspace }}/release.keystore" \
+              -alias "$KS_ALIAS" -storepass "$KS_PASS" | grep "SHA256:" | head -n 1 | awk '{print $2}')
+
             echo "KEYSTORE_FILE=${{ github.workspace }}/release.keystore" >> "$GITHUB_ENV"
-            echo "KEYSTORE_PASSWORD=$SECRET_KEYSTORE_PASS" >> "$GITHUB_ENV"
-            echo "KEY_ALIAS=$SECRET_KEY_ALIAS" >> "$GITHUB_ENV"
-            echo "KEY_PASSWORD=$SECRET_KEY_PASS" >> "$GITHUB_ENV"
+            echo "KEYSTORE_PASSWORD=$KS_PASS" >> "$GITHUB_ENV"
+            echo "KEY_ALIAS=$KS_ALIAS" >> "$GITHUB_ENV"
+            echo "KEY_PASSWORD=$KS_KEY_PASS" >> "$GITHUB_ENV"
+            echo "CERT_SHA256=$CERT_SHA256" >> "$GITHUB_ENV"
             echo "SIGNING_STATUS=Signed with permanent release key (in-place updates supported)" >> "$GITHUB_ENV"
           else
-            echo "::warning::KEYSTORE_BASE64 secret is not configured. Using a temporary key (users will need to uninstall previous versions before updating)."
+            echo "::warning::KEYSTORE_BASE64 secret is NOT configured. Generating temporary key — Android will show 'package conflicts' when updating over an older version."
             keytool -genkeypair -v -keystore "${{ github.workspace }}/release.keystore" \
               -alias maxplayer -keyalg RSA -keysize 2048 -validity 10000 \
               -storepass maxplayer123 -keypass maxplayer123 \
               -dname "CN=MaxPlayer,O=OpenSource,C=IN"
+            CERT_SHA256=$(keytool -list -v -keystore "${{ github.workspace }}/release.keystore" \
+              -alias maxplayer -storepass maxplayer123 | grep "SHA256:" | head -n 1 | awk '{print $2}')
+
             echo "KEYSTORE_FILE=${{ github.workspace }}/release.keystore" >> "$GITHUB_ENV"
             echo "KEYSTORE_PASSWORD=maxplayer123" >> "$GITHUB_ENV"
             echo "KEY_ALIAS=maxplayer" >> "$GITHUB_ENV"
             echo "KEY_PASSWORD=maxplayer123" >> "$GITHUB_ENV"
-            echo "SIGNING_STATUS=Temporary signing key (set KEYSTORE_BASE64 secret for seamless updates)" >> "$GITHUB_ENV"
+            echo "CERT_SHA256=$CERT_SHA256" >> "$GITHUB_ENV"
+            echo "SIGNING_STATUS=Temporary key (add KEYSTORE_BASE64 secret in Repo Settings for seamless updates)" >> "$GITHUB_ENV"
           fi
 
       - name: Determine Release Version
@@ -70,7 +83,6 @@ jobs:
             TAG_NAME="v${VER_NAME}"
           fi
 
-          # Compute strictly increasing semantic versionCode (e.g., 1.0.6 -> 10006, 1.2.3 -> 10203)
           IFS='.' read -r MAJOR MINOR PATCH <<< "${VER_NAME%%-*}"
           MAJOR=${MAJOR:-1}
           MINOR=${MINOR:-0}
@@ -110,6 +122,7 @@ jobs:
           body: |
             ### Downloads for Max Player ${{ env.TAG_NAME }}
             - **Signing:** ${{ env.SIGNING_STATUS }}
+            - **Certificate SHA-256:** `${{ env.CERT_SHA256 }}`
 
             Choose the APK that matches your Android device architecture:
             - **`arm64-v8a`** — Recommended for almost all modern Android phones (smallest size)

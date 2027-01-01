@@ -30,6 +30,7 @@ import com.maxplayer.app.ui.screens.HomeScreen
 import com.maxplayer.app.ui.screens.PlayerScreen
 import com.maxplayer.app.ui.screens.SettingsScreen
 import com.maxplayer.app.ui.theme.MaxPlayerTheme
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -110,6 +111,7 @@ class MainActivity : ComponentActivity() {
                 var hasPermission by remember { mutableStateOf(hasStorageAccess()) }
                 var videos by remember { mutableStateOf<List<VideoItem>>(emptyList()) }
                 var audios by remember { mutableStateOf<List<AudioItem>>(emptyList()) }
+                var isRefreshing by remember { mutableStateOf(false) }
 
                 var activeQueue by remember {
                     mutableStateOf<Pair<List<Pair<Uri, String>>, Int>?>(
@@ -134,13 +136,24 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
-                fun scanMedia() {
+                fun scanMedia(showSpinner: Boolean = false) {
                     scope.launch {
-                        val scannedVideos = MediaRepository.loadVideos(this@MainActivity)
-                        videos = scannedVideos
-                        audios = MediaRepository.loadAudio(this@MainActivity)
-                        positions = prefsManager.getAllPositions()
-                        firstSeenMap = prefsManager.recordAndGetFirstSeenMap(scannedVideos.map { it.uri.toString() })
+                        val startTime = System.currentTimeMillis()
+                        if (showSpinner) isRefreshing = true
+                        try {
+                            val scannedVideos = MediaRepository.loadVideos(this@MainActivity)
+                            videos = scannedVideos
+                            audios = MediaRepository.loadAudio(this@MainActivity)
+                            positions = prefsManager.getAllPositions()
+                            firstSeenMap = prefsManager.recordAndGetFirstSeenMap(scannedVideos.map { it.uri.toString() })
+                            playedUris = prefsManager.getPlayedUris()
+                        } finally {
+                            if (showSpinner) {
+                                val elapsed = System.currentTimeMillis() - startTime
+                                if (elapsed < 350L) delay(350L - elapsed)
+                                isRefreshing = false
+                            }
+                        }
                     }
                 }
 
@@ -235,6 +248,7 @@ class MainActivity : ComponentActivity() {
                             onNavStateChange = { homeNavState = it },
                             settings = settings,
                             hasPermission = hasPermission,
+                            isRefreshing = isRefreshing,
                             playingAudio = playingAudio,
                             isAudioPlaying = isAudioPlaying,
                             musicAudioSessionId = musicPlayer.audioSessionId,
@@ -251,7 +265,7 @@ class MainActivity : ComponentActivity() {
                                 playingAudio = null
                             },
                             onRequestPermission = { requestStorageAccess() },
-                            onRefresh = { scanMedia() },
+                            onRefresh = { scanMedia(showSpinner = true) },
                             onOpenVideo = { video, list ->
                                 musicPlayer.pause()
                                 prefsManager.markVideoPlayed(video.uri.toString())

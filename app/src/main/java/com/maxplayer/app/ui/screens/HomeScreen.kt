@@ -14,12 +14,18 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.withContext
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -70,6 +76,7 @@ fun HomeScreen(
     onNavStateChange: (HomeNavState) -> Unit,
     settings: AppSettings,
     hasPermission: Boolean,
+    isRefreshing: Boolean,
     playingAudio: AudioItem?,
     isAudioPlaying: Boolean,
     musicAudioSessionId: Int,
@@ -444,61 +451,82 @@ fun HomeScreen(
                 return@Scaffold
             }
 
-            when (selectedTab) {
-                0 -> VideoTab(
-                    modifier = Modifier.padding(padding),
-                    libraryVideos = libraryVideos,
-                    privateVideos = privateVideos,
-                    positions = positions,
-                    firstSeenMap = firstSeenMap,
-                    playedUris = playedUris,
-                    showHistory = settings.showHistory,
-                    viewMode = videoViewMode,
-                    selectedFolder = selectedFolder,
-                    selectedDirectory = selectedDirectory,
-                    selectionMode = selectionMode,
-                    selectedUris = selectedUris,
-                    onToggleSelect = { uriStr ->
-                        selectionMode = true
-                        selectedUris = if (uriStr in selectedUris) selectedUris - uriStr else selectedUris + uriStr
-                        if (selectedUris.isEmpty()) selectionMode = false
-                    },
-                    onSelectFolder = { setSelectedFolder(it) },
-                    onSelectDirectory = { setSelectedDirectory(it) },
-                    onChangeViewMode = { mode ->
-                        if (mode == VideoViewMode.PRIVACY) {
-                            showPinDialog = true
-                        } else {
-                            setVideoViewMode(mode)
+            val pullRefreshState = rememberPullToRefreshState()
+            PullToRefreshBox(
+                isRefreshing = isRefreshing,
+                onRefresh = {
+                    ThumbnailCache.clear()
+                    onRefresh()
+                },
+                state = pullRefreshState,
+                indicator = {
+                    PullToRefreshDefaults.Indicator(
+                        state = pullRefreshState,
+                        isRefreshing = isRefreshing,
+                        color = MaxGreen,
+                        modifier = Modifier.align(Alignment.TopCenter)
+                    )
+                },
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(padding)
+            ) {
+                when (selectedTab) {
+                    0 -> VideoTab(
+                        modifier = Modifier.fillMaxSize(),
+                        libraryVideos = libraryVideos,
+                        privateVideos = privateVideos,
+                        positions = positions,
+                        firstSeenMap = firstSeenMap,
+                        playedUris = playedUris,
+                        showHistory = settings.showHistory,
+                        viewMode = videoViewMode,
+                        selectedFolder = selectedFolder,
+                        selectedDirectory = selectedDirectory,
+                        selectionMode = selectionMode,
+                        selectedUris = selectedUris,
+                        onToggleSelect = { uriStr ->
+                            selectionMode = true
+                            selectedUris = if (uriStr in selectedUris) selectedUris - uriStr else selectedUris + uriStr
+                            if (selectedUris.isEmpty()) selectionMode = false
+                        },
+                        onSelectFolder = { setSelectedFolder(it) },
+                        onSelectDirectory = { setSelectedDirectory(it) },
+                        onChangeViewMode = { mode ->
+                            if (mode == VideoViewMode.PRIVACY) {
+                                showPinDialog = true
+                            } else {
+                                setVideoViewMode(mode)
+                            }
+                        },
+                        onOpenDownloader = { showDownloaderDialog = true },
+                        onOpenStream = { showStreamDialog = true },
+                        onOpenVideo = onOpenVideo,
+                        onAddToPlaylist = { playlistPickerUris = listOf(it.uri.toString()) },
+                        onUnhideFromPrivacy = { video ->
+                            onUpdateSettings(settings.copy(privateUris = settings.privateUris - video.uri.toString()))
                         }
-                    },
-                    onOpenDownloader = { showDownloaderDialog = true },
-                    onOpenStream = { showStreamDialog = true },
-                    onOpenVideo = onOpenVideo,
-                    onAddToPlaylist = { playlistPickerUris = listOf(it.uri.toString()) },
-                    onUnhideFromPrivacy = { video ->
-                        onUpdateSettings(settings.copy(privateUris = settings.privateUris - video.uri.toString()))
-                    }
-                )
-                1 -> MusicTab(
-                    modifier = Modifier.padding(padding),
-                    audios = audios,
-                    subTab = musicSubTab,
-                    onSubTabChange = { musicSubTab = it },
-                    onOpenAudio = onOpenAudio,
-                    onAddAudioToPlaylist = { playlistPickerUris = listOf(it.uri.toString()) }
-                )
-                2 -> PlaylistTab(
-                    modifier = Modifier.padding(padding),
-                    playlists = playlists,
-                    selectedPlaylistId = selectedPlaylistId,
-                    videos = videos,
-                    audios = audios,
-                    onSelectPlaylist = { setSelectedPlaylistId(it) },
-                    onDeletePlaylist = onDeletePlaylist,
-                    onOpenVideo = onOpenVideo,
-                    onOpenAudio = onOpenAudio
-                )
+                    )
+                    1 -> MusicTab(
+                        modifier = Modifier.fillMaxSize(),
+                        audios = audios,
+                        subTab = musicSubTab,
+                        onSubTabChange = { musicSubTab = it },
+                        onOpenAudio = onOpenAudio,
+                        onAddAudioToPlaylist = { playlistPickerUris = listOf(it.uri.toString()) }
+                    )
+                    2 -> PlaylistTab(
+                        modifier = Modifier.fillMaxSize(),
+                        playlists = playlists,
+                        selectedPlaylistId = selectedPlaylistId,
+                        videos = videos,
+                        audios = audios,
+                        onSelectPlaylist = { setSelectedPlaylistId(it) },
+                        onDeletePlaylist = onDeletePlaylist,
+                        onOpenVideo = onOpenVideo,
+                        onOpenAudio = onOpenAudio
+                    )
+                }
             }
         }
     }
@@ -915,7 +943,14 @@ private fun SearchScreen(
                                             Text("${video.folderName} • ${MediaRepository.formatDuration(video.durationMs)} • ${MediaRepository.formatSize(video.sizeBytes)}")
                                         },
                                         leadingContent = {
-                                            Icon(Icons.Default.PlayCircleOutline, null, tint = MaxGreen, modifier = Modifier.size(34.dp))
+                                            VideoThumbnail(
+                                                uri = video.uri,
+                                                durationMs = video.durationMs,
+                                                progress = progress,
+                                                modifier = Modifier
+                                                    .width(88.dp)
+                                                    .height(52.dp)
+                                            )
                                         },
                                         trailingContent = {
                                             IconButton(onClick = { onAddToPlaylist(uriStr) }) {
@@ -1030,7 +1065,7 @@ private fun VideoTab(
             }
 
             if (list.isEmpty()) {
-                Box(modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
+                Box(modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp), contentAlignment = Alignment.Center) {
                     Text(
                         if (viewMode == VideoViewMode.PRIVACY) {
                             "No private videos yet. Long-press any video to lock it."
@@ -1253,7 +1288,7 @@ private fun MusicTab(
             }
         }
         if (audios.isEmpty()) {
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Box(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), contentAlignment = Alignment.Center) {
                 Text("No song found.", color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         } else {
@@ -1337,7 +1372,7 @@ private fun PlaylistTab(
         val playlistAudios = activePlaylist.itemUris.mapNotNull { audioMap[it] }
 
         if (playlistVideos.isEmpty() && playlistAudios.isEmpty()) {
-            Box(modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
+            Box(modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp), contentAlignment = Alignment.Center) {
                 Text("No items in ${activePlaylist.name} yet. Tap the playlist icon on any video or song to add it.")
             }
         } else {
@@ -1400,7 +1435,11 @@ private object ThumbnailCache {
     private val cache = LruCache<String, Bitmap>(160)
     fun get(key: String): Bitmap? = cache.get(key)
     fun put(key: String, bitmap: Bitmap) { cache.put(key, bitmap) }
+    fun clear() { cache.evictAll() }
 }
+
+@OptIn(ExperimentalCoroutinesApi::class)
+private val ThumbnailDispatcher = Dispatchers.IO.limitedParallelism(3)
 
 @Composable
 private fun VideoThumbnail(
@@ -1413,10 +1452,13 @@ private fun VideoThumbnail(
     val key = uri.toString()
     var bitmap by remember(key) { mutableStateOf(ThumbnailCache.get(key)) }
 
-    LaunchedEffect(key) {
-        if (bitmap == null) {
-            val loaded = withContext(Dispatchers.IO) {
-                loadVideoFrame(context, uri)
+    LaunchedEffect(key, durationMs) {
+        val cached = ThumbnailCache.get(key)
+        if (cached != null) {
+            bitmap = cached
+        } else {
+            val loaded = withContext(ThumbnailDispatcher) {
+                loadVideoFrame(context, uri, durationMs)
             }
             if (loaded != null) {
                 ThumbnailCache.put(key, loaded)
@@ -1486,26 +1528,142 @@ private fun VideoThumbnail(
     }
 }
 
-private fun loadVideoFrame(context: Context, uri: Uri): Bitmap? {
-    // 1. Fast OS-cached thumbnail on Android 10+ for content:// MediaStore URIs
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && uri.scheme == "content") {
-        runCatching {
-            return context.contentResolver.loadThumbnail(uri, Size(320, 180), null)
+/**
+ * Checks whether a decoded video frame is pitch-black or a blank fade-in frame
+ * by sampling pixels across the central 80% region (ignoring letterbox bars).
+ */
+private fun isMostlyBlackFrame(bitmap: Bitmap): Boolean {
+    val w = bitmap.width
+    val h = bitmap.height
+    if (w < 8 || h < 8) return true
+
+    val startX = (w * 0.1f).toInt()
+    val endX = (w * 0.9f).toInt().coerceAtLeast(startX + 1)
+    val startY = (h * 0.1f).toInt()
+    val endY = (h * 0.9f).toInt().coerceAtLeast(startY + 1)
+
+    val cols = 10
+    val rows = 8
+    val stepX = ((endX - startX) / cols).coerceAtLeast(1)
+    val stepY = ((endY - startY) / rows).coerceAtLeast(1)
+
+    var totalSamples = 0
+    var brightPixels = 0
+    var lumaSum = 0.0
+
+    var y = startY
+    while (y < endY) {
+        var x = startX
+        while (x < endX) {
+            val px = bitmap.getPixel(x, y)
+            val r = (px shr 16) and 0xFF
+            val g = (px shr 8) and 0xFF
+            val b = px and 0xFF
+            val luma = 0.299 * r + 0.587 * g + 0.114 * b
+            lumaSum += luma
+            if (luma > 28.0) brightPixels++
+            totalSamples++
+            x += stepX
         }
+        y += stepY
     }
-    // 2. Fallback for file:// paths (from All Files Access scan) or unindexed MKV files
+
+    if (totalSamples == 0) return true
+    val avgLuma = lumaSum / totalSamples
+    val brightRatio = brightPixels.toDouble() / totalSamples
+    return avgLuma < 18.0 || brightRatio < 0.12
+}
+
+private fun scaleThumbnailBitmap(src: Bitmap, maxWidth: Int = 320): Bitmap {
+    if (src.width <= maxWidth || src.width <= 0 || src.height <= 0) return src
+    val targetH = ((src.height.toFloat() / src.width.toFloat()) * maxWidth).toInt().coerceAtLeast(1)
+    return runCatching {
+        val scaled = Bitmap.createScaledBitmap(src, maxWidth, targetH, true)
+        if (scaled !== src) src.recycle()
+        scaled
+    }.getOrDefault(src)
+}
+
+private fun loadVideoFrame(context: Context, uri: Uri, durationMs: Long): Bitmap? {
+    var fallbackDarkFrame: Bitmap? = null
+
+    // 1. Probe smart mid-video keyframes via MediaMetadataRetriever so black intros/logos are skipped
     val retriever = MediaMetadataRetriever()
-    return try {
+    try {
         if (uri.scheme == "file" && uri.path != null) {
             retriever.setDataSource(uri.path)
         } else {
             retriever.setDataSource(context, uri)
         }
-        retriever.getFrameAtTime(1_000_000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
-            ?: retriever.frameAtTime
+
+        val effectiveDurationMs = if (durationMs > 0L) {
+            durationMs
+        } else {
+            retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+        }
+
+        val candidateUsList = when {
+            effectiveDurationMs >= 120_000L -> listOf(
+                (effectiveDurationMs * 120L), // 12%
+                (effectiveDurationMs * 250L), // 25%
+                (effectiveDurationMs * 450L), // 45%
+                (effectiveDurationMs * 650L)  // 65%
+            )
+            effectiveDurationMs >= 10_000L -> listOf(
+                (effectiveDurationMs * 200L), // 20%
+                (effectiveDurationMs * 450L), // 45%
+                (effectiveDurationMs * 700L)  // 70%
+            )
+            effectiveDurationMs > 0L -> listOf(
+                (effectiveDurationMs * 350L),
+                (effectiveDurationMs * 600L)
+            )
+            else -> listOf(15_000_000L, 45_000_000L, 120_000_000L, 3_000_000L)
+        }
+
+        for (timeUs in candidateUsList) {
+            val rawFrame = runCatching {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+                    retriever.getScaledFrameAtTime(
+                        timeUs,
+                        MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
+                        320,
+                        180
+                    )
+                } else {
+                    retriever.getFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                        ?.let { scaleThumbnailBitmap(it, 320) }
+                }
+            }.getOrNull() ?: continue
+
+            if (!isMostlyBlackFrame(rawFrame)) {
+                fallbackDarkFrame?.recycle()
+                return rawFrame
+            } else if (fallbackDarkFrame == null) {
+                fallbackDarkFrame = rawFrame
+            } else {
+                rawFrame.recycle()
+            }
+        }
     } catch (_: Throwable) {
-        null
+        // Fall through to OS thumbnail fallback below
     } finally {
         runCatching { retriever.release() }
     }
+
+    // 2. Fallback to Android OS MediaStore thumbnail if retriever failed or returned only dark frames
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && uri.scheme == "content") {
+        val osThumb = runCatching {
+            context.contentResolver.loadThumbnail(uri, Size(320, 180), null)
+        }.getOrNull()
+        if (osThumb != null && !isMostlyBlackFrame(osThumb)) {
+            fallbackDarkFrame?.recycle()
+            return osThumb
+        }
+        if (fallbackDarkFrame == null && osThumb != null) {
+            return osThumb
+        }
+    }
+
+    return fallbackDarkFrame
 }
