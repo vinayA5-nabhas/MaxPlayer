@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       version_name:
-        description: 'Release version (e.g. 1.0.0)'
+        description: 'Release version (e.g. 1.0.6)'
         required: true
-        default: '1.0.0'
+        default: '1.0.6'
 
 permissions:
   contents: write
@@ -34,24 +34,30 @@ jobs:
 
       - name: Prepare Release Keystore
         env:
-          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
-          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
-          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          SECRET_KEYSTORE_B64: ${{ secrets.KEYSTORE_BASE64 }}
+          SECRET_KEYSTORE_PASS: ${{ secrets.KEYSTORE_PASSWORD }}
+          SECRET_KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          SECRET_KEY_PASS: ${{ secrets.KEY_PASSWORD }}
         run: |
-          if [ -n "$KEYSTORE_BASE64" ]; then
-            echo "$KEYSTORE_BASE64" | base64 --decode > release.keystore
-            echo "KEYSTORE_FILE=${{ github.workspace }}/release.keystore" >> $GITHUB_ENV
+          if [ -n "$SECRET_KEYSTORE_B64" ]; then
+            echo "Using permanent release keystore from GitHub Secrets."
+            echo "$SECRET_KEYSTORE_B64" | tr -d '\n\r ' | base64 --decode > "${{ github.workspace }}/release.keystore"
+            echo "KEYSTORE_FILE=${{ github.workspace }}/release.keystore" >> "$GITHUB_ENV"
+            echo "KEYSTORE_PASSWORD=$SECRET_KEYSTORE_PASS" >> "$GITHUB_ENV"
+            echo "KEY_ALIAS=$SECRET_KEY_ALIAS" >> "$GITHUB_ENV"
+            echo "KEY_PASSWORD=$SECRET_KEY_PASS" >> "$GITHUB_ENV"
+            echo "SIGNING_STATUS=Signed with permanent release key (in-place updates supported)" >> "$GITHUB_ENV"
           else
-            echo "No release keystore secret found; generating temporary signing key..."
-            keytool -genkeypair -v -keystore release.keystore \
+            echo "::warning::KEYSTORE_BASE64 secret is not configured. Using a temporary key (users will need to uninstall previous versions before updating)."
+            keytool -genkeypair -v -keystore "${{ github.workspace }}/release.keystore" \
               -alias maxplayer -keyalg RSA -keysize 2048 -validity 10000 \
               -storepass maxplayer123 -keypass maxplayer123 \
               -dname "CN=MaxPlayer,O=OpenSource,C=IN"
-            echo "KEYSTORE_FILE=${{ github.workspace }}/release.keystore" >> $GITHUB_ENV
-            echo "KEYSTORE_PASSWORD=maxplayer123" >> $GITHUB_ENV
-            echo "KEY_ALIAS=maxplayer" >> $GITHUB_ENV
-            echo "KEY_PASSWORD=maxplayer123" >> $GITHUB_ENV
+            echo "KEYSTORE_FILE=${{ github.workspace }}/release.keystore" >> "$GITHUB_ENV"
+            echo "KEYSTORE_PASSWORD=maxplayer123" >> "$GITHUB_ENV"
+            echo "KEY_ALIAS=maxplayer" >> "$GITHUB_ENV"
+            echo "KEY_PASSWORD=maxplayer123" >> "$GITHUB_ENV"
+            echo "SIGNING_STATUS=Temporary signing key (set KEYSTORE_BASE64 secret for seamless updates)" >> "$GITHUB_ENV"
           fi
 
       - name: Determine Release Version
@@ -63,9 +69,22 @@ jobs:
             VER_NAME="${{ github.event.inputs.version_name }}"
             TAG_NAME="v${VER_NAME}"
           fi
-          echo "TAG_NAME=${TAG_NAME}" >> $GITHUB_ENV
-          echo "VERSION_NAME=${VER_NAME}" >> $GITHUB_ENV
-          echo "VERSION_CODE=${{ github.run_number }}" >> $GITHUB_ENV
+
+          # Compute strictly increasing semantic versionCode (e.g., 1.0.6 -> 10006, 1.2.3 -> 10203)
+          IFS='.' read -r MAJOR MINOR PATCH <<< "${VER_NAME%%-*}"
+          MAJOR=${MAJOR:-1}
+          MINOR=${MINOR:-0}
+          PATCH=${PATCH:-0}
+          if [[ "$MAJOR" =~ ^[0-9]+$ && "$MINOR" =~ ^[0-9]+$ && "$PATCH" =~ ^[0-9]+$ ]]; then
+            VER_CODE=$(( MAJOR * 10000 + MINOR * 100 + PATCH ))
+          else
+            VER_CODE=$(( 10000 + ${{ github.run_number }} ))
+          fi
+
+          echo "TAG_NAME=${TAG_NAME}" >> "$GITHUB_ENV"
+          echo "VERSION_NAME=${VER_NAME}" >> "$GITHUB_ENV"
+          echo "VERSION_CODE=${VER_CODE}" >> "$GITHUB_ENV"
+          echo "Building Max Player ${TAG_NAME} (versionCode=${VER_CODE})"
 
       - name: Build Multi-ABI Release APKs
         run: gradle assembleRelease --no-daemon
@@ -90,6 +109,8 @@ jobs:
           generate_release_notes: true
           body: |
             ### Downloads for Max Player ${{ env.TAG_NAME }}
+            - **Signing:** ${{ env.SIGNING_STATUS }}
+
             Choose the APK that matches your Android device architecture:
             - **`arm64-v8a`** — Recommended for almost all modern Android phones (smallest size)
             - **`armeabi-v7a`** — Older 32-bit Android devices

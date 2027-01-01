@@ -133,7 +133,7 @@ fun SettingsScreen(
                 item {
                     SwitchSettingItem(
                         title = "Show history",
-                        subtitle = "Show watch progress bars on videos",
+                        subtitle = "Show Recent videos folder and watch progress bars",
                         checked = settings.showHistory,
                         onCheckedChange = { onUpdateSettings(settings.copy(showHistory = it)) }
                     )

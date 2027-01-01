@@ -11,3 +11,4 @@
 *.keystore
 *.jks
 release-apks/
+KEYSTORE_BASE64.txt

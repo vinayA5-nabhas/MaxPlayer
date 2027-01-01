@@ -95,11 +95,17 @@ fun HomeScreen(
     val selectedDirectory = navState.selectedDirectory
     val selectedPlaylistId = navState.selectedPlaylistId
 
-    fun setSelectedTab(tab: Int) = onNavStateChange(navState.copy(selectedTab = tab))
-    fun setVideoViewMode(mode: VideoViewMode) = onNavStateChange(navState.copy(setVideoViewMode(mode)))
-    fun setSelectedFolder(folder: String?) = onNavStateChange(navState.copy(selectedFolder = folder))
-    fun setSelectedDirectory(dir: String?) = onNavStateChange(navState.copy(selectedDirectory = dir))
-    fun setSelectedPlaylistId(id: String?) = onNavStateChange(navState.copy(selectedPlaylistId = id))
+    fun setSelectedTab(tab: Int) { onNavStateChange(navState.copy(selectedTab = tab)) }
+    fun setVideoViewMode(mode: VideoViewMode) { onNavStateChange(navState.copy(videoViewMode = mode)) }
+    fun setSelectedFolder(folder: String?) { onNavStateChange(navState.copy(selectedFolder = folder)) }
+    fun setSelectedDirectory(dir: String?) { onNavStateChange(navState.copy(selectedDirectory = dir)) }
+    fun setSelectedPlaylistId(id: String?) { onNavStateChange(navState.copy(selectedPlaylistId = id)) }
+
+    LaunchedEffect(settings.showHistory, videoViewMode) {
+        if (!settings.showHistory && videoViewMode == VideoViewMode.RECENT) {
+            onNavStateChange(navState.copy(videoViewMode = VideoViewMode.FOLDERS))
+        }
+    }
 
     var showStreamDialog by remember { mutableStateOf(false) }
     var showDownloaderDialog by remember { mutableStateOf(false) }
@@ -1194,7 +1200,7 @@ private fun VideoTab(
                     )
                 }
 
-                if (recentVideos.isNotEmpty()) {
+                if (showHistory && recentVideos.isNotEmpty()) {
                     item {
                         ListItem(
                             headlineContent = { Text("Recent") },
