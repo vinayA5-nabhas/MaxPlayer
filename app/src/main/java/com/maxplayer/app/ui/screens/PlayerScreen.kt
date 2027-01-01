@@ -29,7 +29,10 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.OptIn
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -108,7 +111,8 @@ private enum class GestureHudKind {
     NONE,
     BRIGHTNESS,
     VOLUME,
-    SEEK
+    SEEK,
+    PLAY_PAUSE
 }
 
 private data class GestureHudState(
@@ -470,8 +474,16 @@ fun PlayerScreen(
 
     LaunchedEffect(gestureHud) {
         if (gestureHud.kind != GestureHudKind.NONE) {
-            delay(1100)
+            delay(1000)
             gestureHud = GestureHudState()
+        }
+    }
+
+    // Auto-hide the lock button after 3 seconds while locked; single tap brings it back
+    LaunchedEffect(isLocked, controlsVisible) {
+        if (isLocked && controlsVisible) {
+            delay(3000L)
+            controlsVisible = false
         }
     }
 
@@ -758,36 +770,48 @@ fun PlayerScreen(
                                 latestOnUpdateSettings(latestSettings.copy(savedBrightness = brightness))
                             }
                         } else if (dragMode == 0) {
-                            // Quick Tap or Double-Tap
+                            // Quick Single-Tap or Double-Tap
+                            // Locked: double-tap anywhere toggles Play/Pause; single-tap shows/hides lock button.
+                            // Unlocked: double-tap left/right half rewinds/fast-forwards (when doubleTapSeek is on);
+                            // single-tap toggles player controls.
                             val now = System.currentTimeMillis()
                             val tappedRight = downPos.x >= size.width / 2f
-                            val isDoubleTap = !latestLocked &&
-                                latestSettings.doubleTapSeek &&
-                                (now - lastTapTimeMs) < 260L &&
-                                tappedRight == lastTapOnRight
+                            val canDoubleTapSeek = !latestLocked && latestSettings.doubleTapSeek
+                            val isDoubleTap = (now - lastTapTimeMs) < 280L &&
+                                (latestLocked || (canDoubleTapSeek && tappedRight == lastTapOnRight))
 
                             if (isDoubleTap) {
                                 pendingSingleTapJob?.cancel()
                                 lastTapTimeMs = 0L
-                                val deltaMs = latestSettings.seekIntervalSec * 1000L
-                                val target = if (tappedRight) {
-                                    latestPlayer.currentPosition + deltaMs
+                                if (latestLocked) {
+                                    val willPlay = !latestPlayer.isPlaying
+                                    if (willPlay) latestPlayer.play() else latestPlayer.pause()
+                                    gestureHud = GestureHudState(
+                                        kind = GestureHudKind.PLAY_PAUSE,
+                                        label = if (willPlay) "Play" else "Paused",
+                                        progress = if (willPlay) 1f else 0f
+                                    )
                                 } else {
-                                    (latestPlayer.currentPosition - deltaMs).coerceAtLeast(0L)
+                                    val deltaMs = latestSettings.seekIntervalSec * 1000L
+                                    val target = if (tappedRight) {
+                                        latestPlayer.currentPosition + deltaMs
+                                    } else {
+                                        (latestPlayer.currentPosition - deltaMs).coerceAtLeast(0L)
+                                    }
+                                    latestPlayer.seekTo(target)
+                                    gestureHud = GestureHudState(
+                                        kind = GestureHudKind.SEEK,
+                                        label = if (tappedRight) "+${latestSettings.seekIntervalSec}s" else "-${latestSettings.seekIntervalSec}s",
+                                        progress = 0f
+                                    )
                                 }
-                                latestPlayer.seekTo(target)
-                                gestureHud = GestureHudState(
-                                    kind = GestureHudKind.SEEK,
-                                    label = if (tappedRight) "+${latestSettings.seekIntervalSec}s" else "-${latestSettings.seekIntervalSec}s",
-                                    progress = 0f
-                                )
                             } else {
                                 lastTapTimeMs = now
                                 lastTapOnRight = tappedRight
                                 pendingSingleTapJob?.cancel()
-                                if (!latestLocked && latestSettings.doubleTapSeek) {
+                                if (latestLocked || canDoubleTapSeek) {
                                     pendingSingleTapJob = gestureScope.launch {
-                                        delay(240L)
+                                        delay(250L)
                                         controlsVisible = !controlsVisible
                                         if (!controlsVisible) toolsExpanded = false
                                     }
@@ -969,6 +993,24 @@ fun PlayerScreen(
                         )
                     }
                 }
+                GestureHudKind.PLAY_PAUSE -> {
+                    Surface(
+                        color = Color.Black.copy(alpha = 0.72f),
+                        shape = CircleShape,
+                        modifier = Modifier
+                            .align(Alignment.Center)
+                            .size(72.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = if (gestureHud.progress > 0.5f) Icons.Default.PlayArrow else Icons.Default.Pause,
+                                contentDescription = gestureHud.label,
+                                tint = Color.White,
+                                modifier = Modifier.size(38.dp)
+                            )
+                        }
+                    }
+                }
                 GestureHudKind.NONE -> Unit
             }
         }
@@ -996,27 +1038,38 @@ fun PlayerScreen(
             }
         }
 
-        // Independent, Resolution-Adaptive Compose Controls Overlay
-        if (controlsVisible && !isInPipMode) {
-            if (isLocked) {
-                Box(
+        // Auto-hiding Lock Button Overlay (disappears after 3s, single tap brings it back)
+        AnimatedVisibility(
+            visible = isLocked && controlsVisible && !isInPipMode,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier.fillMaxSize()
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .safeDrawingPadding()
+                    .padding(horizontal = horizontalMargin, vertical = 16.dp)
+            ) {
+                IconButton(
+                    onClick = {
+                        isLocked = false
+                        controlsVisible = true
+                    },
                     modifier = Modifier
-                        .fillMaxSize()
-                        .safeDrawingPadding()
-                        .padding(horizontal = horizontalMargin, vertical = 16.dp)
+                        .align(Alignment.BottomStart)
+                        .size(46.dp)
+                        .background(Color.Black.copy(alpha = 0.65f), CircleShape)
+                        .border(1.dp, Color.White.copy(alpha = 0.28f), CircleShape)
                 ) {
-                    IconButton(
-                        onClick = { isLocked = false },
-                        modifier = Modifier
-                            .align(Alignment.BottomStart)
-                            .size(44.dp)
-                            .background(Color.Black.copy(alpha = 0.65f), CircleShape)
-                            .border(1.dp, Color.White.copy(alpha = 0.25f), CircleShape)
-                    ) {
-                        Icon(Icons.Default.Lock, contentDescription = "Unlock", tint = MaxGreen)
-                    }
+                    Icon(Icons.Default.Lock, contentDescription = "Unlock", tint = MaxGreen)
                 }
-            } else {
+            }
+        }
+
+        // Independent, Resolution-Adaptive Compose Controls Overlay (unlocked state)
+        if (controlsVisible && !isLocked && !isInPipMode) {
+            run {
                 Box(modifier = Modifier.fillMaxSize()) {
                     // Top Gradient Scrim + Adaptive Header & Quick Tools
                     Column(
@@ -1503,7 +1556,7 @@ fun PlayerScreen(
                                 modifier = Modifier.weight(1f),
                                 contentAlignment = Alignment.CenterStart
                             ) {
-                                IconButton(onClick = { isLocked = true }) {
+                                IconButton(onClick = { isLocked = true; controlsVisible = true }) {
                                     Icon(
                                         Icons.Default.LockOpen,
                                         contentDescription = "Lock",

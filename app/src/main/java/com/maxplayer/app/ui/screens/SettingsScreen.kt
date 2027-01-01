@@ -267,7 +267,7 @@ fun SettingsScreen(
                 item {
                     SwitchSettingItem(
                         title = "Double tap to fast forward / rewind",
-                        subtitle = "Double-tap left or right side of video",
+                        subtitle = "Double-tap left/right half to seek when unlocked (double-tap plays/pauses when locked)",
                         checked = settings.doubleTapSeek,
                         onCheckedChange = { onUpdateSettings(settings.copy(doubleTapSeek = it)) }
                     )
