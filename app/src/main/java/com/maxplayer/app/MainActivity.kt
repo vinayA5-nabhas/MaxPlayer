@@ -97,6 +97,7 @@ class MainActivity : ComponentActivity() {
             var playlists by remember { mutableStateOf(prefsManager.loadPlaylists()) }
             var positions by remember { mutableStateOf(prefsManager.getAllPositions()) }
             var firstSeenMap by remember { mutableStateOf<Map<String, Long>>(emptyMap()) }
+            var homeNavState by remember { mutableStateOf(HomeNavState()) }
             var showSettings by remember { mutableStateOf(false) }
 
             autoPipEnabled = settings.autoPip
@@ -225,6 +226,8 @@ class MainActivity : ComponentActivity() {
                             playlists = playlists,
                             positions = positions,
                             firstSeenMap = firstSeenMap,
+                            navState = homeNavState,
+                            onNavStateChange = { homeNavState = it },
                             settings = settings,
                             hasPermission = hasPermission,
                             playingAudio = playingAudio,

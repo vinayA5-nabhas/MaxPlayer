@@ -56,13 +56,6 @@ import androidx.compose.ui.unit.sp
 import com.maxplayer.app.data.*
 import com.maxplayer.app.ui.theme.MaxGreen
 
-private enum class VideoViewMode {
-    FOLDERS,
-    ALL_VIDEOS,
-    RECENT,
-    DIRECTORIES,
-    PRIVACY
-}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -72,6 +65,8 @@ fun HomeScreen(
     playlists: List<UserPlaylist>,
     positions: Map<String, Long>,
     firstSeenMap: Map<String, Long>,
+    navState: HomeNavState,
+    onNavStateChange: (HomeNavState) -> Unit,
     settings: AppSettings,
     hasPermission: Boolean,
     playingAudio: AudioItem?,
@@ -94,11 +89,17 @@ fun HomeScreen(
     onExitApp: () -> Unit
 ) {
     val context = LocalContext.current
-    var selectedTab by remember { mutableIntStateOf(0) }
-    var videoViewMode by remember { mutableStateOf(VideoViewMode.FOLDERS) }
-    var selectedFolder by remember { mutableStateOf<String?>(null) }
-    var selectedDirectory by remember { mutableStateOf<String?>(null) }
-    var selectedPlaylistId by remember { mutableStateOf<String?>(null) }
+    val selectedTab = navState.selectedTab
+    val videoViewMode = navState.videoViewMode
+    val selectedFolder = navState.selectedFolder
+    val selectedDirectory = navState.selectedDirectory
+    val selectedPlaylistId = navState.selectedPlaylistId
+
+    fun setSelectedTab(tab: Int) = onNavStateChange(navState.copy(selectedTab = tab))
+    fun setVideoViewMode(mode: VideoViewMode) = onNavStateChange(navState.copy(setVideoViewMode(mode)))
+    fun setSelectedFolder(folder: String?) = onNavStateChange(navState.copy(selectedFolder = folder))
+    fun setSelectedDirectory(dir: String?) = onNavStateChange(navState.copy(selectedDirectory = dir))
+    fun setSelectedPlaylistId(id: String?) = onNavStateChange(navState.copy(selectedPlaylistId = id))
 
     var showStreamDialog by remember { mutableStateOf(false) }
     var showDownloaderDialog by remember { mutableStateOf(false) }
@@ -147,11 +148,11 @@ fun HomeScreen(
     BackHandler(enabled = !showSearch) {
         when {
             selectionMode -> exitSelection()
-            selectedTab == 0 && selectedFolder != null -> selectedFolder = null
-            selectedTab == 0 && selectedDirectory != null -> selectedDirectory = null
-            selectedTab == 0 && videoViewMode != VideoViewMode.FOLDERS -> videoViewMode = VideoViewMode.FOLDERS
-            selectedTab == 2 && selectedPlaylistId != null -> selectedPlaylistId = null
-            selectedTab != 0 -> selectedTab = 0
+            selectedTab == 0 && selectedFolder != null -> setSelectedFolder(null)
+            selectedTab == 0 && selectedDirectory != null -> setSelectedDirectory(null)
+            selectedTab == 0 && videoViewMode != VideoViewMode.FOLDERS -> setVideoViewMode(VideoViewMode.FOLDERS)
+            selectedTab == 2 && selectedPlaylistId != null -> setSelectedPlaylistId(null)
+            selectedTab != 0 -> setSelectedTab(0)
             else -> {
                 val now = System.currentTimeMillis()
                 if (now - lastBackPressMs < 2000L) {
@@ -192,8 +193,7 @@ fun HomeScreen(
             onSelectPlaylist = { plId ->
                 showSearch = false
                 searchQuery = ""
-                selectedTab = 2
-                selectedPlaylistId = plId
+                onNavStateChange(navState.copy(selectedTab = 2, selectedPlaylistId = plId))
             },
             onAddToPlaylist = { uriStr ->
                 playlistPickerUris = listOf(uriStr)
@@ -230,10 +230,10 @@ fun HomeScreen(
                             IconButton(onClick = {
                                 when {
                                     selectionMode -> exitSelection()
-                                    selectedTab == 0 && selectedFolder != null -> selectedFolder = null
-                                    selectedTab == 0 && selectedDirectory != null -> selectedDirectory = null
-                                    selectedTab == 0 && videoViewMode != VideoViewMode.FOLDERS -> videoViewMode = VideoViewMode.FOLDERS
-                                    else -> selectedPlaylistId = null
+                                    selectedTab == 0 && selectedFolder != null -> setSelectedFolder(null)
+                                    selectedTab == 0 && selectedDirectory != null -> setSelectedDirectory(null)
+                                    selectedTab == 0 && videoViewMode != VideoViewMode.FOLDERS -> setVideoViewMode(VideoViewMode.FOLDERS)
+                                    else -> setSelectedPlaylistId(null)
                                 }
                             }) {
                                 Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
@@ -374,21 +374,21 @@ fun HomeScreen(
                     NavigationBar {
                         NavigationBarItem(
                             selected = selectedTab == 0,
-                            onClick = { selectedTab = 0; exitSelection() },
+                            onClick = { setSelectedTab(0); exitSelection() },
                             icon = { Icon(Icons.Default.VideoLibrary, contentDescription = "Video") },
                             label = { Text("Video") }
                         )
                         if (settings.showMusicTab) {
                             NavigationBarItem(
                                 selected = selectedTab == 1,
-                                onClick = { selectedTab = 1; exitSelection() },
+                                onClick = { setSelectedTab(1); exitSelection() },
                                 icon = { Icon(Icons.Default.MusicNote, contentDescription = "Music") },
                                 label = { Text("Music") }
                             )
                         }
                         NavigationBarItem(
                             selected = selectedTab == 2,
-                            onClick = { selectedTab = 2; exitSelection() },
+                            onClick = { setSelectedTab(2); exitSelection() },
                             icon = { Icon(Icons.AutoMirrored.Filled.QueueMusic, contentDescription = "Playlist") },
                             label = { Text("Playlist") }
                         )
@@ -455,13 +455,13 @@ fun HomeScreen(
                         selectedUris = if (uriStr in selectedUris) selectedUris - uriStr else selectedUris + uriStr
                         if (selectedUris.isEmpty()) selectionMode = false
                     },
-                    onSelectFolder = { selectedFolder = it },
-                    onSelectDirectory = { selectedDirectory = it },
+                    onSelectFolder = { setSelectedFolder(it) },
+                    onSelectDirectory = { setSelectedDirectory(it) },
                     onChangeViewMode = { mode ->
                         if (mode == VideoViewMode.PRIVACY) {
                             showPinDialog = true
                         } else {
-                            videoViewMode = mode
+                            setVideoViewMode(mode)
                         }
                     },
                     onOpenDownloader = { showDownloaderDialog = true },
@@ -486,7 +486,7 @@ fun HomeScreen(
                     selectedPlaylistId = selectedPlaylistId,
                     videos = videos,
                     audios = audios,
-                    onSelectPlaylist = { selectedPlaylistId = it },
+                    onSelectPlaylist = { setSelectedPlaylistId(it) },
                     onDeletePlaylist = onDeletePlaylist,
                     onOpenVideo = onOpenVideo,
                     onOpenAudio = onOpenAudio
@@ -616,10 +616,10 @@ fun HomeScreen(
                     } else if (isSettingPin) {
                         onUpdateSettings(settings.copy(privacyPinHash = onHashPin(pinInput)))
                         showPinDialog = false
-                        videoViewMode = VideoViewMode.PRIVACY
+                        setVideoViewMode(VideoViewMode.PRIVACY)
                     } else if (onHashPin(pinInput) == settings.privacyPinHash) {
                         showPinDialog = false
-                        videoViewMode = VideoViewMode.PRIVACY
+                        setVideoViewMode(VideoViewMode.PRIVACY)
                     } else {
                         pinError = "Incorrect PIN. Try again."
                     }
@@ -722,6 +722,10 @@ private fun SearchScreen(
 ) {
     val focusRequester = remember { FocusRequester() }
     val focusManager = LocalFocusManager.current
+
+    BackHandler {
+        onClose()
+    }
 
     LaunchedEffect(Unit) {
         runCatching { focusRequester.requestFocus() }

@@ -16,6 +16,7 @@ import android.os.Environment
 import android.os.Handler
 import android.os.Looper
 import android.provider.MediaStore
+import android.provider.Settings
 import android.util.Rational
 import android.util.TypedValue
 import android.view.PixelCopy
@@ -32,9 +33,8 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
-import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -63,6 +63,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -86,13 +87,28 @@ import com.maxplayer.app.data.*
 import com.maxplayer.app.player.SyncRenderersFactory
 import com.maxplayer.app.ui.theme.MaxGreen
 import io.github.anilbeesetti.nextlib.media3ext.ffdecoder.NextRenderersFactory
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.abs
 import kotlin.math.roundToInt
+
+private enum class GestureHudKind {
+    NONE,
+    BRIGHTNESS,
+    VOLUME,
+    SEEK
+}
+
+private data class GestureHudState(
+    val kind: GestureHudKind = GestureHudKind.NONE,
+    val label: String = "",
+    val progress: Float = 0f
+)
 
 @kotlin.OptIn(ExperimentalLayoutApi::class)
 @OptIn(UnstableApi::class)
@@ -159,7 +175,9 @@ fun PlayerScreen(
 
     // Dialog & HUD states
     var statusBanner by remember { mutableStateOf<String?>(null) }
-    var gestureHud by remember { mutableStateOf<String?>(null) }
+    var gestureHud by remember { mutableStateOf(GestureHudState()) }
+    val gestureScope = rememberCoroutineScope()
+    val density = LocalDensity.current
     var activeTrackDialog by remember { mutableStateOf<Int?>(null) }
     var showAudioSyncDialog by remember { mutableStateOf(false) }
     var showEqualizerDialog by remember { mutableStateOf(false) }
@@ -404,9 +422,9 @@ fun PlayerScreen(
     }
 
     LaunchedEffect(gestureHud) {
-        if (gestureHud != null) {
-            delay(1200)
-            gestureHud = null
+        if (gestureHud.kind != GestureHudKind.NONE) {
+            delay(1100)
+            gestureHud = GestureHudState()
         }
     }
 
@@ -486,105 +504,226 @@ fun PlayerScreen(
         return if (spd == spd.toInt().toFloat()) "${spd.toInt()}X" else "${spd}X"
     }
 
+    // Always reference the latest player & state inside pointerInput (even after episode/decoder changes)
+    val latestPlayer by rememberUpdatedState(exoPlayer)
+    val latestLocked by rememberUpdatedState(isLocked)
+    val latestSettings by rememberUpdatedState(settings)
+    val latestPlaybackSpeed by rememberUpdatedState(playbackSpeed)
+    val latestOnUpdateSettings by rememberUpdatedState(onUpdateSettings)
+
+    fun readCurrentBrightness(): Float {
+        val winVal = activity?.window?.attributes?.screenBrightness ?: -1f
+        if (winVal in 0.01f..1.0f) return winVal
+        val sysVal = runCatching {
+            Settings.System.getInt(context.contentResolver, Settings.System.SCREEN_BRIGHTNESS, 128)
+        }.getOrDefault(128)
+        return (sysVal / 255f).coerceIn(0.05f, 1.0f)
+    }
+
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
             .background(Color.Black)
-            .pointerInput(isLocked, settings.doubleTapSeek, settings.seekIntervalSec, settings.longPressSpeed) {
-                detectTapGestures(
-                    onTap = {
-                        controlsVisible = !controlsVisible
-                        if (!controlsVisible) toolsExpanded = false
-                    },
-                    onDoubleTap = { offset ->
-                        if (!isLocked && settings.doubleTapSeek) {
-                            val deltaMs = settings.seekIntervalSec * 1000L
-                            if (offset.x < size.width / 2f) {
-                                exoPlayer.seekTo((exoPlayer.currentPosition - deltaMs).coerceAtLeast(0L))
-                                gestureHud = "-${settings.seekIntervalSec}s"
-                            } else {
-                                exoPlayer.seekTo(exoPlayer.currentPosition + deltaMs)
-                                gestureHud = "+${settings.seekIntervalSec}s"
-                            }
-                        }
-                    },
-                    onLongPress = {
-                        if (!isLocked) {
+            .pointerInput(Unit) {
+                var pendingSingleTapJob: Job? = null
+                var lastTapTimeMs = 0L
+                var lastTapOnRight = false
+                val edgeGuardPx = with(density) { 24.dp.toPx() }
+                val touchSlop = viewConfiguration.touchSlop
+
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = true)
+                    val downPos = down.position
+
+                    // Ignore gestures starting right on top/bottom system edge bars
+                    if (downPos.y < edgeGuardPx || downPos.y > size.height - edgeGuardPx) {
+                        return@awaitEachGesture
+                    }
+
+                    var boostActive = false
+                    var dragMode = 0 // 0=undecided, 1=horizontal seek, 2=left brightness, 3=right volume
+                    var dragStartBrightness = brightness
+                    var dragStartVolume = 0f
+                    var maxVol = 15
+                    var lastAppliedVol = -1
+                    var seekStartPos = 0L
+                    var pendingSeekTarget = 0L
+                    var wasControlsVisibleBeforeBoost = controlsVisible
+
+                    // YouTube-style Long-Press 2x Speed timer (350ms hold)
+                    val longPressJob = gestureScope.launch {
+                        delay(350L)
+                        if (!latestLocked && dragMode == 0 && latestPlayer.playWhenReady) {
+                            boostActive = true
+                            wasControlsVisibleBeforeBoost = controlsVisible
+                            controlsVisible = false
+                            toolsExpanded = false
                             isBoostedSpeed = true
-                            if (settings.longPressVibration) {
+                            if (latestSettings.longPressVibration) {
                                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                             }
-                            exoPlayer.setPlaybackSpeed(settings.longPressSpeed)
+                            latestPlayer.setPlaybackSpeed(latestSettings.longPressSpeed)
                         }
-                    },
-                    onPress = {
-                        tryAwaitRelease()
-                        if (isBoostedSpeed) {
+                    }
+
+                    try {
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                            if (!change.pressed) {
+                                break
+                            }
+
+                            if (boostActive) {
+                                // Stay locked in YouTube 2x mode even if thumb drifts slightly while holding
+                                change.consume()
+                                continue
+                            }
+
+                            val dx = change.position.x - downPos.x
+                            val dy = change.position.y - downPos.y
+
+                            if (dragMode == 0 && (abs(dx) > touchSlop || abs(dy) > touchSlop)) {
+                                longPressJob.cancel()
+                                if (latestLocked) {
+                                    // Do not perform swipe gestures while screen is locked
+                                    dragMode = -1
+                                    continue
+                                }
+                                dragMode = if (abs(dx) > abs(dy) * 1.15f) {
+                                    seekStartPos = latestPlayer.currentPosition.coerceAtLeast(0L)
+                                    pendingSeekTarget = seekStartPos
+                                    1
+                                } else if (downPos.x < size.width / 2f) {
+                                    dragStartBrightness = readCurrentBrightness()
+                                    brightness = dragStartBrightness
+                                    2
+                                } else {
+                                    maxVol = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+                                    val curVol = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
+                                    dragStartVolume = curVol.toFloat()
+                                    lastAppliedVol = curVol
+                                    3
+                                }
+                            }
+
+                            when (dragMode) {
+                                1 -> {
+                                    change.consume()
+                                    val totalDur = latestPlayer.duration.coerceAtLeast(0L)
+                                    val widthF = size.width.coerceAtLeast(1).toFloat()
+                                    val deltaMs = ((dx / widthF) * 90_000f).toLong()
+                                    pendingSeekTarget = if (totalDur > 0L) {
+                                        (seekStartPos + deltaMs).coerceIn(0L, totalDur)
+                                    } else {
+                                        (seekStartPos + deltaMs).coerceAtLeast(0L)
+                                    }
+                                    val sign = if (deltaMs >= 0L) "+" else "-"
+                                    gestureHud = GestureHudState(
+                                        kind = GestureHudKind.SEEK,
+                                        label = "${MediaRepository.formatDuration(pendingSeekTarget)}  ($sign${abs(deltaMs / 1000L)}s)",
+                                        progress = if (totalDur > 0L) pendingSeekTarget.toFloat() / totalDur.toFloat() else 0f
+                                    )
+                                }
+
+                                2 -> {
+                                    change.consume()
+                                    val sensitivityPx = (size.height * 0.65f).coerceAtLeast(220f)
+                                    val newBrightness = (dragStartBrightness - (dy / sensitivityPx)).coerceIn(0.02f, 1.0f)
+                                    brightness = newBrightness
+                                    activity?.window?.let { win ->
+                                        val lp = win.attributes
+                                        lp.screenBrightness = newBrightness
+                                        win.attributes = lp
+                                    }
+                                    gestureHud = GestureHudState(
+                                        kind = GestureHudKind.BRIGHTNESS,
+                                        label = "${(newBrightness * 100f).roundToInt()}%",
+                                        progress = newBrightness
+                                    )
+                                }
+
+                                3 -> {
+                                    change.consume()
+                                    val sensitivityPx = (size.height * 0.65f).coerceAtLeast(220f)
+                                    val newVolFloat = (dragStartVolume - (dy / sensitivityPx) * maxVol).coerceIn(0f, maxVol.toFloat())
+                                    val newVolInt = newVolFloat.roundToInt().coerceIn(0, maxVol)
+                                    if (newVolInt != lastAppliedVol) {
+                                        audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, newVolInt, 0)
+                                        lastAppliedVol = newVolInt
+                                    }
+                                    if (isMuted && newVolInt > 0) {
+                                        isMuted = false
+                                        latestPlayer.volume = 1f
+                                    }
+                                    val pct = ((newVolFloat / maxVol.toFloat()) * 100f).roundToInt().coerceIn(0, 100)
+                                    gestureHud = GestureHudState(
+                                        kind = GestureHudKind.VOLUME,
+                                        label = "$pct%",
+                                        progress = (newVolFloat / maxVol.toFloat()).coerceIn(0f, 1f)
+                                    )
+                                }
+                            }
+                        }
+                    } finally {
+                        longPressJob.cancel()
+
+                        if (boostActive) {
+                            // Guaranteed speed restore on finger lift OR gesture cancellation
                             isBoostedSpeed = false
-                            exoPlayer.setPlaybackSpeed(playbackSpeed)
-                        }
-                    }
-                )
-            }
-            .pointerInput(isLocked) {
-                var dragMode = 0
-                var startX = 0f
-                var seekDeltaMs = 0L
-                detectDragGestures(
-                    onDragStart = { start ->
-                        dragMode = 0
-                        startX = start.x
-                        seekDeltaMs = 0L
-                    },
-                    onDragEnd = {
-                        if (dragMode == 1 && seekDeltaMs != 0L && !isLocked) {
-                            exoPlayer.seekTo((exoPlayer.currentPosition + seekDeltaMs).coerceAtLeast(0L))
-                        }
-                        dragMode = 0
-                    },
-                    onDrag = { _, dragAmount ->
-                        if (isLocked) return@detectDragGestures
-                        if (dragMode == 0) {
-                            dragMode = if (abs(dragAmount.x) > abs(dragAmount.y)) {
-                                1
-                            } else if (startX < size.width / 2f) {
-                                2
+                            latestPlayer.setPlaybackSpeed(latestPlaybackSpeed)
+                            if (wasControlsVisibleBeforeBoost) {
+                                controlsVisible = false
+                            }
+                        } else if (dragMode == 1) {
+                            latestPlayer.seekTo(pendingSeekTarget)
+                            positionMs = pendingSeekTarget
+                        } else if (dragMode == 2) {
+                            if (latestSettings.rememberBrightness) {
+                                latestOnUpdateSettings(latestSettings.copy(savedBrightness = brightness))
+                            }
+                        } else if (dragMode == 0) {
+                            // Quick Tap or Double-Tap
+                            val now = System.currentTimeMillis()
+                            val tappedRight = downPos.x >= size.width / 2f
+                            val isDoubleTap = !latestLocked &&
+                                latestSettings.doubleTapSeek &&
+                                (now - lastTapTimeMs) < 260L &&
+                                tappedRight == lastTapOnRight
+
+                            if (isDoubleTap) {
+                                pendingSingleTapJob?.cancel()
+                                lastTapTimeMs = 0L
+                                val deltaMs = latestSettings.seekIntervalSec * 1000L
+                                val target = if (tappedRight) {
+                                    latestPlayer.currentPosition + deltaMs
+                                } else {
+                                    (latestPlayer.currentPosition - deltaMs).coerceAtLeast(0L)
+                                }
+                                latestPlayer.seekTo(target)
+                                gestureHud = GestureHudState(
+                                    kind = GestureHudKind.SEEK,
+                                    label = if (tappedRight) "+${latestSettings.seekIntervalSec}s" else "-${latestSettings.seekIntervalSec}s",
+                                    progress = 0f
+                                )
                             } else {
-                                3
-                            }
-                        }
-                        when (dragMode) {
-                            1 -> {
-                                seekDeltaMs += (dragAmount.x * 80L).toLong()
-                                val target = (exoPlayer.currentPosition + seekDeltaMs).coerceAtLeast(0L)
-                                val sign = if (seekDeltaMs >= 0) "+" else "-"
-                                gestureHud = "${MediaRepository.formatDuration(target)} ($sign${abs(seekDeltaMs / 1000)}s)"
-                            }
-                            2 -> {
-                                brightness = (brightness - dragAmount.y / size.height).coerceIn(0.05f, 1.0f)
-                                activity?.window?.let { win ->
-                                    val lp = win.attributes
-                                    lp.screenBrightness = brightness
-                                    win.attributes = lp
-                                }
-                                if (settings.rememberBrightness) {
-                                    onUpdateSettings(settings.copy(savedBrightness = brightness))
-                                }
-                                gestureHud = "Brightness ${(brightness * 100).roundToInt()}%"
-                            }
-                            3 -> {
-                                val maxVol = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
-                                val curVol = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
-                                val deltaStep = if (dragAmount.y < -12f) 1 else if (dragAmount.y > 12f) -1 else 0
-                                if (deltaStep != 0) {
-                                    val newVol = (curVol + deltaStep).coerceIn(0, maxVol)
-                                    audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, newVol, 0)
-                                    gestureHud = "Volume ${(newVol * 100 / maxVol)}%"
+                                lastTapTimeMs = now
+                                lastTapOnRight = tappedRight
+                                pendingSingleTapJob?.cancel()
+                                if (!latestLocked && latestSettings.doubleTapSeek) {
+                                    pendingSingleTapJob = gestureScope.launch {
+                                        delay(240L)
+                                        controlsVisible = !controlsVisible
+                                        if (!controlsVisible) toolsExpanded = false
+                                    }
+                                } else {
+                                    controlsVisible = !controlsVisible
+                                    if (!controlsVisible) toolsExpanded = false
                                 }
                             }
                         }
                     }
-                )
+                }
             }
     ) {
         // Resolution-adaptive breakpoints (automatically adapts across all phones, foldables, tablets & orientations)
@@ -647,7 +786,7 @@ fun PlayerScreen(
             )
         }
 
-        // 2x Speed Boost Badge
+        // YouTube-style 2x Long-Press Speed Pill
         if (isBoostedSpeed && !isInPipMode) {
             Surface(
                 color = Color.Black.copy(alpha = 0.78f),
@@ -655,34 +794,70 @@ fun PlayerScreen(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .safeDrawingPadding()
-                    .padding(top = 12.dp)
+                    .padding(top = 16.dp)
             ) {
-                Text(
-                    "${settings.longPressSpeed}x Speed Boost",
-                    color = MaxGreen,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 13.sp,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
-                )
+                Row(
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text(
+                        text = formatSpeedLabel(settings.longPressSpeed),
+                        color = Color.White,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 14.sp
+                    )
+                    Icon(
+                        imageVector = Icons.Default.FastForward,
+                        contentDescription = null,
+                        tint = MaxGreen,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
             }
         }
 
-        // Gesture HUD (Brightness / Volume / Seek)
-        gestureHud?.let { hud ->
-            if (!isInPipMode) {
-                Surface(
-                    color = Color.Black.copy(alpha = 0.78f),
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.align(Alignment.Center)
-                ) {
-                    Text(
-                        hud,
-                        color = Color.White,
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp)
+        // Visual Gesture HUD: Left-side Brightness bar, Right-side Volume bar, or Center Seek pill
+        if (gestureHud.kind != GestureHudKind.NONE && !isInPipMode) {
+            when (gestureHud.kind) {
+                GestureHudKind.BRIGHTNESS -> {
+                    VerticalGestureBarHud(
+                        icon = Icons.Default.BrightnessHigh,
+                        progress = gestureHud.progress,
+                        label = gestureHud.label,
+                        modifier = Modifier
+                            .align(Alignment.CenterStart)
+                            .safeDrawingPadding()
+                            .padding(start = horizontalMargin + 8.dp)
                     )
                 }
+                GestureHudKind.VOLUME -> {
+                    VerticalGestureBarHud(
+                        icon = if (gestureHud.progress <= 0.01f) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
+                        progress = gestureHud.progress,
+                        label = gestureHud.label,
+                        modifier = Modifier
+                            .align(Alignment.CenterEnd)
+                            .safeDrawingPadding()
+                            .padding(end = horizontalMargin + 8.dp)
+                    )
+                }
+                GestureHudKind.SEEK -> {
+                    Surface(
+                        color = Color.Black.copy(alpha = 0.78f),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.align(Alignment.Center)
+                    ) {
+                        Text(
+                            text = gestureHud.label,
+                            color = Color.White,
+                            fontSize = 17.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp)
+                        )
+                    }
+                }
+                GestureHudKind.NONE -> Unit
             }
         }
 
@@ -1666,6 +1841,55 @@ private fun LabeledCircleTool(
 }
 
 @Composable
+private fun VerticalGestureBarHud(
+    icon: ImageVector,
+    progress: Float,
+    label: String,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        color = Color.Black.copy(alpha = 0.72f),
+        shape = RoundedCornerShape(24.dp),
+        modifier = modifier
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 14.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = MaxGreen,
+                modifier = Modifier.size(20.dp)
+            )
+            Box(
+                modifier = Modifier
+                    .width(6.dp)
+                    .height(110.dp)
+                    .clip(RoundedCornerShape(3.dp))
+                    .background(Color.White.copy(alpha = 0.25f)),
+                contentAlignment = Alignment.BottomCenter
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .fillMaxHeight(progress.coerceIn(0f, 1f))
+                        .clip(RoundedCornerShape(3.dp))
+                        .background(MaxGreen)
+                )
+            }
+            Text(
+                text = label,
+                color = Color.White,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+        }
+    }
+}
+
+@Composable
 private fun PlayerSeekBar(
     value: Float,
     onScrubStart: (Float) -> Unit,
@@ -1674,37 +1898,35 @@ private fun PlayerSeekBar(
     modifier: Modifier = Modifier
 ) {
     var dragging by remember { mutableStateOf(false) }
+    val latestOnScrubStart by rememberUpdatedState(onScrubStart)
+    val latestOnScrubChange by rememberUpdatedState(onScrubChange)
+    val latestOnScrubEnd by rememberUpdatedState(onScrubEnd)
 
     Box(
         modifier = modifier
-            .height(28.dp)
+            .height(30.dp)
             .pointerInput(Unit) {
-                detectTapGestures { offset ->
-                    val frac = (offset.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
-                    onScrubStart(frac)
-                    onScrubEnd()
-                }
-            }
-            .pointerInput(Unit) {
-                detectHorizontalDragGestures(
-                    onDragStart = { offset ->
-                        dragging = true
-                        val frac = (offset.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
-                        onScrubStart(frac)
-                    },
-                    onHorizontalDrag = { change, _ ->
-                        val frac = (change.position.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
-                        onScrubChange(frac)
-                    },
-                    onDragEnd = {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    // Consume down immediately so parent screen swipe/2x-hold never fires during seekbar scrub
+                    down.consume()
+                    dragging = true
+                    val startFrac = (down.position.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
+                    latestOnScrubStart(startFrac)
+                    try {
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                            change.consume()
+                            if (!change.pressed) break
+                            val frac = (change.position.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
+                            latestOnScrubChange(frac)
+                        }
+                    } finally {
                         dragging = false
-                        onScrubEnd()
-                    },
-                    onDragCancel = {
-                        dragging = false
-                        onScrubEnd()
+                        latestOnScrubEnd()
                     }
-                )
+                }
             },
         contentAlignment = Alignment.Center
     ) {

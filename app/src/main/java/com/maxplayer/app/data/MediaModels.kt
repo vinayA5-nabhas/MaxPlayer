@@ -103,3 +103,19 @@ data class AppSettings(
     val privateUris: Set<String> = emptySet(),
     val privacyPinHash: String = ""
 )
+
+enum class VideoViewMode {
+    FOLDERS,
+    ALL_VIDEOS,
+    RECENT,
+    DIRECTORIES,
+    PRIVACY
+}
+
+data class HomeNavState(
+    val selectedTab: Int = 0,
+    val videoViewMode: VideoViewMode = VideoViewMode.FOLDERS,
+    val selectedFolder: String? = null,
+    val selectedDirectory: String? = null,
+    val selectedPlaylistId: String? = null
+)
