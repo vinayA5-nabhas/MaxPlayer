@@ -45,14 +45,16 @@ enum class AppThemeMode(val label: String) {
 
 enum class ResumeMode(val label: String) {
     ASK("Ask every time"),
-    AUTO_RESUME("Auto resume"),
+    AUTO_RESUME("Resume from where you left off"),
     START_OVER("Start from beginning")
 }
 
 enum class OrientationMode(val label: String) {
     AUTO("Auto rotation"),
     LANDSCAPE("Landscape"),
-    PORTRAIT("Portrait")
+    PORTRAIT("Portrait"),
+    LOCKED_LANDSCAPE("Locked horizontal"),
+    LOCKED_PORTRAIT("Locked vertical")
 }
 
 enum class SortMode(val label: String) {

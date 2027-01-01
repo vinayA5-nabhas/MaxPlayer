@@ -97,6 +97,7 @@ class MainActivity : ComponentActivity() {
             var playlists by remember { mutableStateOf(prefsManager.loadPlaylists()) }
             var positions by remember { mutableStateOf(prefsManager.getAllPositions()) }
             var firstSeenMap by remember { mutableStateOf<Map<String, Long>>(emptyMap()) }
+            var playedUris by remember { mutableStateOf(prefsManager.getPlayedUris()) }
             var homeNavState by remember { mutableStateOf(HomeNavState()) }
             var showSettings by remember { mutableStateOf(false) }
 
@@ -182,12 +183,15 @@ class MainActivity : ComponentActivity() {
 
                 when {
                     currentQueue != null -> {
-                        val firstUri = currentQueue.first.getOrNull(currentQueue.second)?.first?.toString().orEmpty()
                         PlayerScreen(
                             queue = currentQueue.first,
                             initialIndex = currentQueue.second,
                             settings = settings,
-                            savedResumeMs = prefsManager.getPlaybackPosition(firstUri),
+                            getSavedPosition = { uriStr -> prefsManager.getPlaybackPosition(uriStr) },
+                            onVideoPlayed = { uriStr ->
+                                prefsManager.markVideoPlayed(uriStr)
+                                playedUris = prefsManager.getPlayedUris()
+                            },
                             isInPipMode = pipState.value,
                             onSavePosition = { uriStr, pos, dur ->
                                 prefsManager.savePlaybackPosition(uriStr, pos, dur)
@@ -226,6 +230,7 @@ class MainActivity : ComponentActivity() {
                             playlists = playlists,
                             positions = positions,
                             firstSeenMap = firstSeenMap,
+                            playedUris = playedUris,
                             navState = homeNavState,
                             onNavStateChange = { homeNavState = it },
                             settings = settings,
@@ -249,6 +254,8 @@ class MainActivity : ComponentActivity() {
                             onRefresh = { scanMedia() },
                             onOpenVideo = { video, list ->
                                 musicPlayer.pause()
+                                prefsManager.markVideoPlayed(video.uri.toString())
+                                playedUris = prefsManager.getPlayedUris()
                                 val queuePairs = list.map { Pair(it.uri, it.title) }
                                 val idx = list.indexOfFirst { it.uri == video.uri }.coerceAtLeast(0)
                                 activeQueue = Pair(queuePairs, idx)

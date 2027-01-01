@@ -32,7 +32,9 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.*
@@ -110,14 +112,15 @@ private data class GestureHudState(
     val progress: Float = 0f
 )
 
-@kotlin.OptIn(ExperimentalLayoutApi::class)
+@kotlin.OptIn(ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
 @OptIn(UnstableApi::class)
 @Composable
 fun PlayerScreen(
     queue: List<Pair<Uri, String>>,
     initialIndex: Int,
     settings: AppSettings,
-    savedResumeMs: Long,
+    getSavedPosition: (String) -> Long,
+    onVideoPlayed: (String) -> Unit,
     isInPipMode: Boolean,
     onSavePosition: (String, Long, Long) -> Unit,
     onUpdateSettings: (AppSettings) -> Unit,
@@ -159,13 +162,23 @@ fun PlayerScreen(
     var isScrubbing by remember { mutableStateOf(false) }
     var scrubPositionMs by remember { mutableLongStateOf(0L) }
 
-    var seekOnRebuildMs by remember {
+    val savedPosForCurrent = remember(mediaUri) { getSavedPosition(mediaUri.toString()) }
+    var seekOnRebuildMs by remember(mediaUri) {
         mutableLongStateOf(
-            if (settings.resumeMode == ResumeMode.AUTO_RESUME && savedResumeMs > 2000L) savedResumeMs else 0L
+            if (settings.resumeMode == ResumeMode.AUTO_RESUME && savedPosForCurrent > 2000L) savedPosForCurrent else 0L
         )
     }
-    var showResumePrompt by remember {
-        mutableStateOf(settings.resumeMode == ResumeMode.ASK && savedResumeMs > 3000L)
+    var showResumePrompt by remember(mediaUri) {
+        mutableStateOf(settings.resumeMode == ResumeMode.ASK && savedPosForCurrent > 3000L)
+    }
+    var pendingResumeMs by remember(mediaUri) { mutableLongStateOf(savedPosForCurrent) }
+    var rememberResumeChoice by remember(mediaUri) { mutableStateOf(false) }
+    var orientationMode by remember { mutableStateOf(settings.orientationMode) }
+    var showOrientationDialog by remember { mutableStateOf(false) }
+
+    // Mark each played video (including queue next/previous) so its NEW badge disappears immediately
+    LaunchedEffect(mediaUri) {
+        onVideoPlayed(mediaUri.toString())
     }
 
     // A-B Repeat & Sleep Timer
@@ -209,6 +222,7 @@ fun PlayerScreen(
             showOverflowMenu -> showOverflowMenu = false
             showQueueDialog -> showQueueDialog = false
             showAspectDialog -> showAspectDialog = false
+            showOrientationDialog -> showOrientationDialog = false
             showSleepDialog -> showSleepDialog = false
             showMediaInfoDialog -> showMediaInfoDialog = false
             showAudioSyncDialog -> showAudioSyncDialog = false
@@ -219,14 +233,20 @@ fun PlayerScreen(
         }
     }
 
-    // Apply orientation preference & remembered brightness
+    // Apply orientation preference reactively & persist across sessions
+    LaunchedEffect(orientationMode) {
+        activity?.requestedOrientation = when (orientationMode) {
+            OrientationMode.AUTO -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            OrientationMode.LANDSCAPE -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            OrientationMode.PORTRAIT -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+            OrientationMode.LOCKED_LANDSCAPE -> ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+            OrientationMode.LOCKED_PORTRAIT -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        }
+    }
+
+    // Apply initial background play & remembered brightness
     LaunchedEffect(Unit) {
         onBackgroundPlayChanged(isBackgroundPlay)
-        when (settings.orientationMode) {
-            OrientationMode.LANDSCAPE -> activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-            OrientationMode.PORTRAIT -> activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
-            OrientationMode.AUTO -> Unit
-        }
         if (settings.rememberBrightness && settings.savedBrightness in 0.05f..1f) {
             activity?.window?.let { win ->
                 val lp = win.attributes
@@ -330,7 +350,7 @@ fun PlayerScreen(
                 setPlaybackSpeed(playbackSpeed)
                 volume = if (isMuted) 0f else 1f
                 if (seekOnRebuildMs > 0L) seekTo(seekOnRebuildMs)
-                playWhenReady = true
+                playWhenReady = !showResumePrompt
                 prepare()
             }
     }
@@ -491,15 +511,43 @@ fun PlayerScreen(
         }
     }
 
-    fun toggleOrientation() {
-        val current = activity?.requestedOrientation
-        if (current == ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE) {
-            activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
-            statusBanner = "Portrait Locked"
-        } else {
-            activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-            statusBanner = "Landscape Locked"
+    fun applyOrientationMode(mode: OrientationMode) {
+        orientationMode = mode
+        onUpdateSettings(settings.copy(orientationMode = mode))
+        statusBanner = when (mode) {
+            OrientationMode.LOCKED_LANDSCAPE -> "Landscape Locked"
+            OrientationMode.LOCKED_PORTRAIT -> "Portrait Locked"
+            OrientationMode.LANDSCAPE -> "Landscape (Auto)"
+            OrientationMode.PORTRAIT -> "Portrait (Auto)"
+            OrientationMode.AUTO -> "Auto Rotation"
         }
+    }
+
+    fun cycleOrientation() {
+        val next = when (orientationMode) {
+            OrientationMode.AUTO -> OrientationMode.LOCKED_LANDSCAPE
+            OrientationMode.LOCKED_LANDSCAPE -> OrientationMode.LOCKED_PORTRAIT
+            OrientationMode.LOCKED_PORTRAIT -> OrientationMode.AUTO
+            OrientationMode.LANDSCAPE -> OrientationMode.LOCKED_LANDSCAPE
+            OrientationMode.PORTRAIT -> OrientationMode.LOCKED_PORTRAIT
+        }
+        applyOrientationMode(next)
+    }
+
+    fun orientationIcon(mode: OrientationMode): ImageVector = when (mode) {
+        OrientationMode.LOCKED_LANDSCAPE -> Icons.Default.ScreenLockLandscape
+        OrientationMode.LOCKED_PORTRAIT -> Icons.Default.ScreenLockPortrait
+        OrientationMode.LANDSCAPE -> Icons.Default.StayCurrentLandscape
+        OrientationMode.PORTRAIT -> Icons.Default.StayCurrentPortrait
+        OrientationMode.AUTO -> Icons.Default.ScreenRotation
+    }
+
+    fun orientationShortLabel(mode: OrientationMode): String = when (mode) {
+        OrientationMode.LOCKED_LANDSCAPE -> "Lock H"
+        OrientationMode.LOCKED_PORTRAIT -> "Lock V"
+        OrientationMode.LANDSCAPE -> "Landscape"
+        OrientationMode.PORTRAIT -> "Portrait"
+        OrientationMode.AUTO -> "Rotate"
     }
 
     fun formatSpeedLabel(spd: Float): String {
@@ -1093,11 +1141,13 @@ fun PlayerScreen(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 CircleToolButton(
-                                    icon = Icons.Default.ScreenRotation,
-                                    contentDescription = "Rotate",
+                                    icon = orientationIcon(orientationMode),
+                                    contentDescription = orientationMode.label,
                                     size = quickButtonSize,
                                     active = false,
-                                    onClick = { toggleOrientation() }
+                                    highlighted = orientationMode == OrientationMode.LOCKED_LANDSCAPE || orientationMode == OrientationMode.LOCKED_PORTRAIT,
+                                    onClick = { cycleOrientation() },
+                                    onLongClick = { showOrientationDialog = true }
                                 )
                                 CircleToolButton(
                                     icon = if (isMuted) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
@@ -1221,11 +1271,25 @@ fun PlayerScreen(
                                     onClick = { isMirrored = !isMirrored }
                                 )
                                 LabeledCircleTool(
-                                    icon = Icons.Default.ScreenRotation,
-                                    label = "Rotate",
+                                    icon = Icons.Default.ScreenLockLandscape,
+                                    label = "Lock Horiz",
                                     size = quickButtonSize,
-                                    active = false,
-                                    onClick = { toggleOrientation() }
+                                    active = orientationMode == OrientationMode.LOCKED_LANDSCAPE,
+                                    onClick = { applyOrientationMode(OrientationMode.LOCKED_LANDSCAPE) }
+                                )
+                                LabeledCircleTool(
+                                    icon = Icons.Default.ScreenLockPortrait,
+                                    label = "Lock Vert",
+                                    size = quickButtonSize,
+                                    active = orientationMode == OrientationMode.LOCKED_PORTRAIT,
+                                    onClick = { applyOrientationMode(OrientationMode.LOCKED_PORTRAIT) }
+                                )
+                                LabeledCircleTool(
+                                    icon = orientationIcon(orientationMode),
+                                    label = orientationShortLabel(orientationMode),
+                                    size = quickButtonSize,
+                                    active = orientationMode != OrientationMode.AUTO,
+                                    onClick = { showOrientationDialog = true }
                                 )
                                 LabeledCircleTool(
                                     icon = if (isMuted) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
@@ -1523,23 +1587,105 @@ fun PlayerScreen(
         }
     }
 
-    // Resume Prompt
+    // Resume Prompt with "Remember my choice" option (default stays Ask every time)
     if (showResumePrompt) {
         AlertDialog(
-            onDismissRequest = { showResumePrompt = false },
+            onDismissRequest = {
+                showResumePrompt = false
+                exoPlayer.play()
+            },
             title = { Text("Resume Playback?") },
-            text = { Text("Continue from ${MediaRepository.formatDuration(savedResumeMs)}?") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text("Continue from ${MediaRepository.formatDuration(pendingResumeMs)}?")
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { rememberResumeChoice = !rememberResumeChoice },
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Checkbox(
+                            checked = rememberResumeChoice,
+                            onCheckedChange = { rememberResumeChoice = it },
+                            colors = CheckboxDefaults.colors(checkedColor = MaxGreen)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = "Remember my choice",
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                    }
+                }
+            },
             confirmButton = {
                 TextButton(onClick = {
-                    exoPlayer.seekTo(savedResumeMs)
+                    if (rememberResumeChoice) {
+                        onUpdateSettings(settings.copy(resumeMode = ResumeMode.AUTO_RESUME))
+                    }
+                    exoPlayer.seekTo(pendingResumeMs)
+                    exoPlayer.play()
                     showResumePrompt = false
-                }) { Text("Resume") }
+                }) { Text("Resume", color = MaxGreen) }
             },
             dismissButton = {
                 TextButton(onClick = {
+                    if (rememberResumeChoice) {
+                        onUpdateSettings(settings.copy(resumeMode = ResumeMode.START_OVER))
+                    }
                     exoPlayer.seekTo(0L)
+                    exoPlayer.play()
                     showResumePrompt = false
                 }) { Text("Start Over") }
+            }
+        )
+    }
+
+    // Screen Orientation Picker Dialog (all 5 modes including Locked horizontal & Locked vertical)
+    if (showOrientationDialog) {
+        AlertDialog(
+            onDismissRequest = { showOrientationDialog = false },
+            title = { Text("Screen orientation") },
+            text = {
+                Column {
+                    OrientationMode.entries.forEach { mode ->
+                        val selected = orientationMode == mode
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    applyOrientationMode(mode)
+                                    showOrientationDialog = false
+                                }
+                                .padding(vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            RadioButton(
+                                selected = selected,
+                                onClick = {
+                                    applyOrientationMode(mode)
+                                    showOrientationDialog = false
+                                },
+                                colors = RadioButtonDefaults.colors(selectedColor = MaxGreen)
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Icon(
+                                imageVector = orientationIcon(mode),
+                                contentDescription = null,
+                                tint = if (selected) MaxGreen else Color.White,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Spacer(Modifier.width(10.dp))
+                            Text(
+                                text = mode.label,
+                                color = if (selected) MaxGreen else Color.White,
+                                fontSize = 15.sp
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showOrientationDialog = false }) { Text("Close") }
             }
         )
     }
@@ -1786,20 +1932,30 @@ private fun TopHeaderIcon(
     }
 }
 
+@kotlin.OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun CircleToolButton(
     icon: ImageVector,
     contentDescription: String,
     size: Dp,
     active: Boolean,
-    onClick: () -> Unit
+    highlighted: Boolean = false,
+    onClick: () -> Unit,
+    onLongClick: (() -> Unit)? = null
 ) {
     Box(
         modifier = Modifier
             .size(size)
             .clip(CircleShape)
             .background(if (active) MaxGreen else Color.White.copy(alpha = 0.14f))
-            .clickable(onClick = onClick),
+            .then(
+                if (highlighted && !active) Modifier.border(1.2.dp, Color.White.copy(alpha = 0.55f), CircleShape)
+                else Modifier
+            )
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = onLongClick
+            ),
         contentAlignment = Alignment.Center
     ) {
         Icon(

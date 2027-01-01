@@ -45,10 +45,14 @@ fun SettingsScreen(
     val context = LocalContext.current
     var activeSection by remember { mutableStateOf("ROOT") }
     var activeLangDialog by remember { mutableStateOf<LanguageDialogTarget?>(null) }
+    var showOrientationDialog by remember { mutableStateOf(false) }
+    var showResumeDialog by remember { mutableStateOf(false) }
 
     BackHandler {
         when {
             activeLangDialog != null -> activeLangDialog = null
+            showOrientationDialog -> showOrientationDialog = false
+            showResumeDialog -> showResumeDialog = false
             activeSection == "ROOT" -> onBack()
             else -> activeSection = "ROOT"
         }
@@ -217,14 +221,7 @@ fun SettingsScreen(
                     ListItem(
                         headlineContent = { Text("Screen orientation") },
                         supportingContent = { Text(settings.orientationMode.label) },
-                        modifier = Modifier.clickable {
-                            val next = when (settings.orientationMode) {
-                                OrientationMode.AUTO -> OrientationMode.LANDSCAPE
-                                OrientationMode.LANDSCAPE -> OrientationMode.PORTRAIT
-                                OrientationMode.PORTRAIT -> OrientationMode.AUTO
-                            }
-                            onUpdateSettings(settings.copy(orientationMode = next))
-                        }
+                        modifier = Modifier.clickable { showOrientationDialog = true }
                     )
                 }
                 item { SectionHeader("Playback") }
@@ -232,14 +229,7 @@ fun SettingsScreen(
                     ListItem(
                         headlineContent = { Text("Resume") },
                         supportingContent = { Text(settings.resumeMode.label) },
-                        modifier = Modifier.clickable {
-                            val next = when (settings.resumeMode) {
-                                ResumeMode.ASK -> ResumeMode.AUTO_RESUME
-                                ResumeMode.AUTO_RESUME -> ResumeMode.START_OVER
-                                ResumeMode.START_OVER -> ResumeMode.ASK
-                            }
-                            onUpdateSettings(settings.copy(resumeMode = next))
-                        }
+                        modifier = Modifier.clickable { showResumeDialog = true }
                     )
                 }
                 item {
@@ -539,6 +529,82 @@ fun SettingsScreen(
         }
 
         null -> Unit
+    }
+
+    if (showOrientationDialog) {
+        AlertDialog(
+            onDismissRequest = { showOrientationDialog = false },
+            title = { Text("Screen orientation") },
+            text = {
+                Column {
+                    OrientationMode.entries.forEach { mode ->
+                        val selected = settings.orientationMode == mode
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    onUpdateSettings(settings.copy(orientationMode = mode))
+                                    showOrientationDialog = false
+                                }
+                                .padding(vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            RadioButton(
+                                selected = selected,
+                                onClick = {
+                                    onUpdateSettings(settings.copy(orientationMode = mode))
+                                    showOrientationDialog = false
+                                },
+                                colors = RadioButtonDefaults.colors(selectedColor = MaxGreen)
+                            )
+                            Spacer(Modifier.width(10.dp))
+                            Text(mode.label, fontSize = 15.sp)
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showOrientationDialog = false }) { Text("Close") }
+            }
+        )
+    }
+
+    if (showResumeDialog) {
+        AlertDialog(
+            onDismissRequest = { showResumeDialog = false },
+            title = { Text("Resume playback") },
+            text = {
+                Column {
+                    ResumeMode.entries.forEach { mode ->
+                        val selected = settings.resumeMode == mode
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    onUpdateSettings(settings.copy(resumeMode = mode))
+                                    showResumeDialog = false
+                                }
+                                .padding(vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            RadioButton(
+                                selected = selected,
+                                onClick = {
+                                    onUpdateSettings(settings.copy(resumeMode = mode))
+                                    showResumeDialog = false
+                                },
+                                colors = RadioButtonDefaults.colors(selectedColor = MaxGreen)
+                            )
+                            Spacer(Modifier.width(10.dp))
+                            Text(mode.label, fontSize = 15.sp)
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showResumeDialog = false }) { Text("Close") }
+            }
+        )
     }
 }
 

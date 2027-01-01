@@ -231,4 +231,20 @@ class PreferencesManager(context: Context) {
             .mapNotNull { (k, v) -> (v as? Long)?.let { k to it } }
             .toMap()
     }
+
+    // Track which videos have been played so their NEW badge is removed immediately on playback
+    private val playedPrefs = context.getSharedPreferences("max_player_played", Context.MODE_PRIVATE)
+
+    fun markVideoPlayed(uriString: String) {
+        if (!playedPrefs.getBoolean(uriString, false)) {
+            playedPrefs.edit().putBoolean(uriString, true).apply()
+        }
+    }
+
+    fun getPlayedUris(): Set<String> {
+        return playedPrefs.all.entries
+            .filter { it.value == true }
+            .map { it.key }
+            .toSet()
+    }
 }

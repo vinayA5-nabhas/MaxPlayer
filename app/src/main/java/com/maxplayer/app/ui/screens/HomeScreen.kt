@@ -65,6 +65,7 @@ fun HomeScreen(
     playlists: List<UserPlaylist>,
     positions: Map<String, Long>,
     firstSeenMap: Map<String, Long>,
+    playedUris: Set<String>,
     navState: HomeNavState,
     onNavStateChange: (HomeNavState) -> Unit,
     settings: AppSettings,
@@ -450,6 +451,7 @@ fun HomeScreen(
                     privateVideos = privateVideos,
                     positions = positions,
                     firstSeenMap = firstSeenMap,
+                    playedUris = playedUris,
                     showHistory = settings.showHistory,
                     viewMode = videoViewMode,
                     selectedFolder = selectedFolder,
@@ -974,6 +976,7 @@ private fun VideoTab(
     privateVideos: List<VideoItem>,
     positions: Map<String, Long>,
     firstSeenMap: Map<String, Long>,
+    playedUris: Set<String>,
     showHistory: Boolean,
     viewMode: VideoViewMode,
     selectedFolder: String?,
@@ -1058,7 +1061,7 @@ private fun VideoTab(
                             (watchedMs.toFloat() / video.durationMs.toFloat()).coerceIn(0f, 1f)
                         } else 0f
                         val firstSeen = firstSeenMap[uriStr] ?: nowMs
-                        val isNew = (nowMs - firstSeen) < fortyEightHoursMs
+                        val isNew = (uriStr !in playedUris) && ((nowMs - firstSeen) < fortyEightHoursMs)
 
                         Column(
                             modifier = Modifier
