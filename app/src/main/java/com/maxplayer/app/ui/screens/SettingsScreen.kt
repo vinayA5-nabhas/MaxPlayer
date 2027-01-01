@@ -40,6 +40,7 @@ fun SettingsScreen(
     onUpdateSettings: (AppSettings) -> Unit,
     onRescanMedia: () -> Unit,
     onOpenAllFilesSettings: () -> Unit,
+    onOpenEqualizer: () -> Unit,
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
@@ -106,6 +107,16 @@ fun SettingsScreen(
                             }
                             onUpdateSettings(settings.copy(themeMode = next))
                         }
+                    )
+                }
+                item {
+                    ListItem(
+                        headlineContent = { Text("Equalizer") },
+                        supportingContent = {
+                            Text(if (settings.eqEnabled) "On • ${settings.eqPresetName}" else "Off • Presets, Reverb, Bass Boost")
+                        },
+                        leadingContent = { Icon(Icons.Default.Equalizer, null, tint = MaxGreen) },
+                        modifier = Modifier.clickable { onOpenEqualizer() }
                     )
                 }
                 item { HorizontalDivider() }
@@ -363,6 +374,16 @@ fun SettingsScreen(
             }
 
             "AUDIO" -> LazyColumn(modifier = Modifier.padding(padding)) {
+                item {
+                    ListItem(
+                        headlineContent = { Text("Equalizer") },
+                        supportingContent = {
+                            Text(if (settings.eqEnabled) "On • ${settings.eqPresetName}" else "Off")
+                        },
+                        leadingContent = { Icon(Icons.Default.Equalizer, null, tint = MaxGreen) },
+                        modifier = Modifier.clickable { onOpenEqualizer() }
+                    )
+                }
                 item {
                     SwitchSettingItem(
                         title = "Show music",

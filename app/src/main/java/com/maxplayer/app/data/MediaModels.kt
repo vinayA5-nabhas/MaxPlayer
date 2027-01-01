@@ -106,7 +106,14 @@ data class AppSettings(
     val savedBackgroundPlay: Boolean = false,
     val excludedFolders: Set<String> = emptySet(),
     val privateUris: Set<String> = emptySet(),
-    val privacyPinHash: String = ""
+    val privacyPinHash: String = "",
+    val eqEnabled: Boolean = false,
+    val eqPresetName: String = "Custom",
+    val eqBandLevelsMb: List<Int> = listOf(0, 0, 0, 0, 0),
+    val eqReverbPreset: Int = 0,
+    val eqBassBoost: Int = 0,
+    val eqVirtualizer: Int = 0,
+    val eqCustomPresets: List<EqPreset> = emptyList()
 ) {
     /**
      * Returns the remembered audio language if user customized it;
@@ -148,3 +155,43 @@ data class HomeNavState(
     val selectedDirectory: String? = null,
     val selectedPlaylistId: String? = null
 )
+
+data class EqPreset(
+    val name: String,
+    val bandsMb: List<Int>,
+    val isCustom: Boolean = false
+)
+
+enum class ReverbPresetOption(val label: String, val androidPreset: Short) {
+    NONE("None", 0),
+    SMALL_ROOM("Small Room", 1),
+    MEDIUM_ROOM("Medium Room", 2),
+    LARGE_ROOM("Large Room", 3),
+    MEDIUM_HALL("Medium Hall", 4),
+    LARGE_HALL("Large Hall", 5),
+    PLATE("Plate", 6);
+
+    companion object {
+        fun fromPreset(preset: Int): ReverbPresetOption =
+            entries.firstOrNull { it.androidPreset.toInt() == preset } ?: NONE
+    }
+}
+
+object EqPresetCatalog {
+    val defaultFrequencies: List<String> = listOf("60Hz", "230Hz", "910Hz", "3.6kHz", "14kHz")
+
+    // Levels in millibels (100 mB = 1 dB), matching standard 5-band Android Equalizer
+    val builtInPresets: List<EqPreset> = listOf(
+        EqPreset("Normal", listOf(300, 0, 0, 0, 300)),
+        EqPreset("Classical", listOf(500, 300, -200, 400, 400)),
+        EqPreset("Dance", listOf(600, 0, 200, 400, 100)),
+        EqPreset("Flat", listOf(0, 0, 0, 0, 0)),
+        EqPreset("Folk", listOf(300, 0, 0, 200, -100)),
+        EqPreset("Heavy Metal", listOf(400, 100, 900, 300, 0)),
+        EqPreset("Hip Hop", listOf(500, 300, 0, 100, 300)),
+        EqPreset("Jazz", listOf(400, 200, -200, 200, 500)),
+        EqPreset("Pop", listOf(-100, 200, 500, 100, -200)),
+        EqPreset("Rock", listOf(500, 300, -100, 300, 500)),
+        EqPreset("Vocal", listOf(-200, 0, 400, 300, 100))
+    )
+}

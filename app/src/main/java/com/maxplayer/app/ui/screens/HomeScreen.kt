@@ -80,7 +80,6 @@ fun HomeScreen(
     isBackgroundScanning: Boolean,
     playingAudio: AudioItem?,
     isAudioPlaying: Boolean,
-    musicAudioSessionId: Int,
     onHashPin: (String) -> String,
     onUpdateSettings: (AppSettings) -> Unit,
     onToggleAudioPlayPause: () -> Unit,
@@ -90,6 +89,7 @@ fun HomeScreen(
     onOpenVideo: (VideoItem, List<VideoItem>) -> Unit,
     onOpenAudio: (AudioItem) -> Unit,
     onOpenNetworkStream: (String) -> Unit,
+    onOpenEqualizer: () -> Unit,
     onOpenSettings: () -> Unit,
     onCreatePlaylist: (String) -> Unit,
     onTogglePlaylistItem: (String, String) -> Unit,
@@ -120,7 +120,6 @@ fun HomeScreen(
     var showDownloaderDialog by remember { mutableStateOf(false) }
     var showCreatePlaylistDialog by remember { mutableStateOf(false) }
     var showPinDialog by remember { mutableStateOf(false) }
-    var showMusicEqDialog by remember { mutableStateOf(false) }
     var showSearch by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
     var sortMode by remember { mutableStateOf(SortMode.DATE_DESC) }
@@ -326,7 +325,7 @@ fun HomeScreen(
                                     DropdownMenuItem(
                                         text = { Text("Equalizer") },
                                         leadingIcon = { Icon(Icons.Default.Equalizer, null) },
-                                        onClick = { showOverflowMenu = false; showMusicEqDialog = true }
+                                        onClick = { showOverflowMenu = false; onOpenEqualizer() }
                                     )
                                     SortMode.entries.forEach { mode ->
                                         DropdownMenuItem(
@@ -746,12 +745,7 @@ fun HomeScreen(
         )
     }
 
-    if (showMusicEqDialog) {
-        EqualizerDialog(
-            audioSessionId = musicAudioSessionId,
-            onDismiss = { showMusicEqDialog = false }
-        )
-    }
+
 }
 
 @Composable

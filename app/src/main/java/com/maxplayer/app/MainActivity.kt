@@ -1,10 +1,16 @@
 package com.maxplayer.app
 
 import android.Manifest
+import android.app.PendingIntent
 import android.app.PictureInPictureParams
+import android.app.RemoteAction
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.content.res.Configuration
+import android.graphics.drawable.Icon
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -16,6 +22,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.OptIn
+import androidx.annotation.RequiresApi
 import androidx.compose.runtime.*
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
@@ -26,6 +33,8 @@ import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import com.maxplayer.app.data.*
+import com.maxplayer.app.player.AudioEffectController
+import com.maxplayer.app.ui.screens.EqualizerPanel
 import com.maxplayer.app.ui.screens.HomeScreen
 import com.maxplayer.app.ui.screens.PlayerScreen
 import com.maxplayer.app.ui.screens.SettingsScreen
@@ -38,27 +47,126 @@ import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
 
+    companion object {
+        const val ACTION_PIP_PLAY_PAUSE = "com.maxplayer.app.ACTION_PIP_PLAY_PAUSE"
+        const val ACTION_PIP_REWIND = "com.maxplayer.app.ACTION_PIP_REWIND"
+        const val ACTION_PIP_FORWARD = "com.maxplayer.app.ACTION_PIP_FORWARD"
+    }
+
     private val pipState = mutableStateOf(false)
     private var isVideoActive = false
+    private var isVideoPlaying = false
     private var autoPipEnabled = true
     private var backgroundPlayEnabled = false
+
+    // Live command callbacks wired to the currently active PlayerScreen
+    var onPipPlayPause: (() -> Unit)? = null
+    var onPipRewind: (() -> Unit)? = null
+    var onPipForward: (() -> Unit)? = null
+    var onPipDismissed: (() -> Unit)? = null
+
+    private val pipActionReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            when (intent?.action) {
+                ACTION_PIP_PLAY_PAUSE -> onPipPlayPause?.invoke()
+                ACTION_PIP_REWIND -> onPipRewind?.invoke()
+                ACTION_PIP_FORWARD -> onPipForward?.invoke()
+            }
+        }
+    }
+
+    @RequiresApi(Build.VERSION_CODES.O)
+    fun buildPipParams(playing: Boolean, autoEnter: Boolean): PictureInPictureParams {
+        val flags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+
+        val rewindIntent = PendingIntent.getBroadcast(
+            this,
+            101,
+            Intent(ACTION_PIP_REWIND).setPackage(packageName),
+            flags
+        )
+        val playPauseIntent = PendingIntent.getBroadcast(
+            this,
+            102,
+            Intent(ACTION_PIP_PLAY_PAUSE).setPackage(packageName),
+            flags
+        )
+        val forwardIntent = PendingIntent.getBroadcast(
+            this,
+            103,
+            Intent(ACTION_PIP_FORWARD).setPackage(packageName),
+            flags
+        )
+
+        val rewindAction = RemoteAction(
+            Icon.createWithResource(this, R.drawable.ic_pip_replay_10),
+            "Rewind",
+            "Rewind",
+            rewindIntent
+        )
+        val playPauseAction = RemoteAction(
+            Icon.createWithResource(this, if (playing) R.drawable.ic_pip_pause else R.drawable.ic_pip_play),
+            if (playing) "Pause" else "Play",
+            if (playing) "Pause" else "Play",
+            playPauseIntent
+        )
+        val forwardAction = RemoteAction(
+            Icon.createWithResource(this, R.drawable.ic_pip_forward_10),
+            "Forward",
+            "Forward",
+            forwardIntent
+        )
+
+        val builder = PictureInPictureParams.Builder()
+            .setAspectRatio(Rational(16, 9))
+            .setActions(listOf(rewindAction, playPauseAction, forwardAction))
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            builder.setAutoEnterEnabled(autoEnter)
+            builder.setSeamlessResizeEnabled(true)
+        }
+        return builder.build()
+    }
+
+    fun updatePipParams(active: Boolean, playing: Boolean, autoEnter: Boolean) {
+        isVideoActive = active
+        isVideoPlaying = playing
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            runCatching {
+                setPictureInPictureParams(buildPipParams(playing = playing, autoEnter = active && autoEnter))
+            }
+        }
+    }
+
+    fun enterVideoPipMode() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            runCatching {
+                enterPictureInPictureMode(
+                    buildPipParams(playing = isVideoPlaying, autoEnter = autoPipEnabled && !backgroundPlayEnabled)
+                )
+            }
+        }
+    }
 
     override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
         pipState.value = isInPictureInPictureMode
+        // When user clicks 'X' or drags PiP down to close, lifecycle is CREATED (not STARTED/RESUMED) -> pause video!
+        if (!isInPictureInPictureMode && lifecycle.currentState == Lifecycle.State.CREATED) {
+            onPipDismissed?.invoke()
+        }
     }
 
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
         if (isVideoActive && autoPipEnabled && !backgroundPlayEnabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            runCatching {
-                enterPictureInPictureMode(
-                    PictureInPictureParams.Builder()
-                        .setAspectRatio(Rational(16, 9))
-                        .build()
-                )
-            }
+            enterVideoPipMode()
         }
+    }
+
+    override fun onDestroy() {
+        runCatching { unregisterReceiver(pipActionReceiver) }
+        super.onDestroy()
     }
 
     private fun hasStorageAccess(): Boolean {
@@ -81,7 +189,6 @@ class MainActivity : ComponentActivity() {
             runCatching {
                 startActivity(appSpecificIntent)
             }.onFailure {
-                // Fallback for OEMs that don't handle the package-scoped intent
                 runCatching {
                     startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
                 }
@@ -92,6 +199,13 @@ class MainActivity : ComponentActivity() {
     @OptIn(UnstableApi::class)
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+
+        val filter = IntentFilter().apply {
+            addAction(ACTION_PIP_PLAY_PAUSE)
+            addAction(ACTION_PIP_REWIND)
+            addAction(ACTION_PIP_FORWARD)
+        }
+        ContextCompat.registerReceiver(this, pipActionReceiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
 
         val prefsManager = PreferencesManager(applicationContext)
         val externalUri: Uri? = intent?.data
@@ -104,6 +218,7 @@ class MainActivity : ComponentActivity() {
             var playedUris by remember { mutableStateOf(prefsManager.getPlayedUris()) }
             var homeNavState by remember { mutableStateOf(HomeNavState()) }
             var showSettings by remember { mutableStateOf(false) }
+            var showFullEqualizer by remember { mutableStateOf(false) }
 
             autoPipEnabled = settings.autoPip
 
@@ -126,6 +241,7 @@ class MainActivity : ComponentActivity() {
                 }
 
                 val musicPlayer = remember { ExoPlayer.Builder(applicationContext).build() }
+                val musicEffectController = remember { AudioEffectController() }
                 var playingAudio by remember { mutableStateOf<AudioItem?>(null) }
                 var isAudioPlaying by remember { mutableStateOf(false) }
 
@@ -134,12 +250,29 @@ class MainActivity : ComponentActivity() {
                         override fun onIsPlayingChanged(playing: Boolean) {
                             isAudioPlaying = playing
                         }
+
+                        override fun onAudioSessionIdChanged(audioSessionId: Int) {
+                            musicEffectController.apply(audioSessionId, settings)
+                        }
                     }
                     musicPlayer.addListener(listener)
                     onDispose {
                         musicPlayer.removeListener(listener)
+                        musicEffectController.release()
                         musicPlayer.release()
                     }
+                }
+
+                // Keep musicPlayer effects synced whenever user edits Equalizer settings
+                LaunchedEffect(
+                    settings.eqEnabled,
+                    settings.eqBandLevelsMb,
+                    settings.eqReverbPreset,
+                    settings.eqBassBoost,
+                    settings.eqVirtualizer,
+                    playingAudio
+                ) {
+                    musicEffectController.apply(musicPlayer.audioSessionId, settings)
                 }
 
                 // Non-blocking background deep media scan (cancels any stale overlapping scan)
@@ -161,7 +294,6 @@ class MainActivity : ComponentActivity() {
                             firstSeenMap = prefsManager.recordAndGetFirstSeenMap(scannedVideos.map { it.uri.toString() })
                             playedUris = prefsManager.getPlayedUris()
 
-                            // Persist cache silently so next startup is instant
                             MediaRepository.saveCachedLibrary(this@MainActivity, scannedVideos, scannedAudios)
                         } finally {
                             if (showPullSpinner) {
@@ -174,7 +306,6 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
-                // Initial splash sequence: load cached / fast index during splash animation, then kick off background deep scan
                 LaunchedEffect(Unit) {
                     if (showSplash) {
                         val splashStart = System.currentTimeMillis()
@@ -191,7 +322,6 @@ class MainActivity : ComponentActivity() {
                                     firstSeenMap = prefsManager.recordAndGetFirstSeenMap(fastVideos.map { it.uri.toString() })
                                 }
                             }
-                            // Start full deep storage scan quietly in the background
                             scanMediaInBackground(showPullSpinner = false)
                         }
                         val elapsed = System.currentTimeMillis() - splashStart
@@ -218,7 +348,6 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
-                // Silently refresh in background when returning from Settings or another app
                 DisposableEffect(lifecycleOwner) {
                     val observer = LifecycleEventObserver { _, event ->
                         if (event == Lifecycle.Event.ON_RESUME) {
@@ -234,7 +363,11 @@ class MainActivity : ComponentActivity() {
                 }
 
                 val currentQueue = activeQueue
-                isVideoActive = currentQueue != null
+                LaunchedEffect(currentQueue) {
+                    if (currentQueue == null) {
+                        updatePipParams(active = false, playing = false, autoEnter = false)
+                    }
+                }
 
                 when {
                     showSplash && currentQueue == null -> {
@@ -268,6 +401,17 @@ class MainActivity : ComponentActivity() {
                             }
                         )
                     }
+                    showFullEqualizer -> {
+                        EqualizerPanel(
+                            settings = settings,
+                            isSidePanel = false,
+                            onUpdateSettings = { updated ->
+                                settings = updated
+                                prefsManager.saveSettings(updated)
+                            },
+                            onClose = { showFullEqualizer = false }
+                        )
+                    }
                     showSettings -> {
                         SettingsScreen(
                             settings = settings,
@@ -278,6 +422,7 @@ class MainActivity : ComponentActivity() {
                             },
                             onRescanMedia = { scanMediaInBackground(showPullSpinner = false) },
                             onOpenAllFilesSettings = { openAllFilesAccessSettings() },
+                            onOpenEqualizer = { showFullEqualizer = true },
                             onBack = { showSettings = false }
                         )
                     }
@@ -297,7 +442,6 @@ class MainActivity : ComponentActivity() {
                             isBackgroundScanning = isBackgroundScanning,
                             playingAudio = playingAudio,
                             isAudioPlaying = isAudioPlaying,
-                            musicAudioSessionId = musicPlayer.audioSessionId,
                             onHashPin = { pin -> prefsManager.hashPin(pin) },
                             onUpdateSettings = { updated ->
                                 settings = updated
@@ -330,6 +474,7 @@ class MainActivity : ComponentActivity() {
                                 musicPlayer.pause()
                                 activeQueue = Pair(listOf(Pair(Uri.parse(url), url)), 0)
                             },
+                            onOpenEqualizer = { showFullEqualizer = true },
                             onOpenSettings = { showSettings = true },
                             onCreatePlaylist = { name ->
                                 playlists = prefsManager.createPlaylist(name)

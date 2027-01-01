@@ -72,7 +72,14 @@ class PreferencesManager(context: Context) {
             savedBackgroundPlay = prefs.getBoolean("saved_bg_play", false),
             excludedFolders = prefs.getStringSet("excluded_folders", emptySet())?.toSet() ?: emptySet(),
             privateUris = prefs.getStringSet("private_uris", emptySet())?.toSet() ?: emptySet(),
-            privacyPinHash = prefs.getString("privacy_pin_hash", "") ?: ""
+            privacyPinHash = prefs.getString("privacy_pin_hash", "") ?: "",
+            eqEnabled = prefs.getBoolean("eq_enabled", false),
+            eqPresetName = prefs.getString("eq_preset_name", "Custom") ?: "Custom",
+            eqBandLevelsMb = parseBands(prefs.getString("eq_band_levels", "0,0,0,0,0")),
+            eqReverbPreset = prefs.getInt("eq_reverb_preset", 0).coerceIn(0, 6),
+            eqBassBoost = prefs.getInt("eq_bass_boost", 0).coerceIn(0, 1000),
+            eqVirtualizer = prefs.getInt("eq_virtualizer", 0).coerceIn(0, 1000),
+            eqCustomPresets = parseCustomPresets(prefs.getString("eq_custom_presets", "[]"))
         )
     }
 
@@ -113,6 +120,13 @@ class PreferencesManager(context: Context) {
             .putStringSet("excluded_folders", settings.excludedFolders)
             .putStringSet("private_uris", settings.privateUris)
             .putString("privacy_pin_hash", settings.privacyPinHash)
+            .putBoolean("eq_enabled", settings.eqEnabled)
+            .putString("eq_preset_name", settings.eqPresetName)
+            .putString("eq_band_levels", settings.eqBandLevelsMb.joinToString(","))
+            .putInt("eq_reverb_preset", settings.eqReverbPreset)
+            .putInt("eq_bass_boost", settings.eqBassBoost)
+            .putInt("eq_virtualizer", settings.eqVirtualizer)
+            .putString("eq_custom_presets", serializeCustomPresets(settings.eqCustomPresets))
             .apply()
     }
 
@@ -246,5 +260,42 @@ class PreferencesManager(context: Context) {
             .filter { it.value == true }
             .map { it.key }
             .toSet()
+    }
+
+    private fun parseBands(raw: String?): List<Int> {
+        val parsed = raw.orEmpty()
+            .split(",")
+            .mapNotNull { it.trim().toIntOrNull()?.coerceIn(-1500, 1500) }
+        return if (parsed.size == 5) parsed else listOf(0, 0, 0, 0, 0)
+    }
+
+    private fun parseCustomPresets(raw: String?): List<EqPreset> {
+        if (raw.isNullOrBlank()) return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            val result = mutableListOf<EqPreset>()
+            for (i in 0 until arr.length()) {
+                val obj = arr.getJSONObject(i)
+                val name = obj.optString("name", "").trim()
+                val bands = parseBands(obj.optString("bands", "0,0,0,0,0"))
+                if (name.isNotEmpty()) {
+                    result.add(EqPreset(name = name, bandsMb = bands, isCustom = true))
+                }
+            }
+            result
+        }.getOrDefault(emptyList())
+    }
+
+    private fun serializeCustomPresets(presets: List<EqPreset>): String {
+        val arr = JSONArray()
+        presets.forEach { preset ->
+            arr.put(
+                JSONObject().apply {
+                    put("name", preset.name)
+                    put("bands", preset.bandsMb.joinToString(","))
+                }
+            )
+        }
+        return arr.toString()
     }
 }

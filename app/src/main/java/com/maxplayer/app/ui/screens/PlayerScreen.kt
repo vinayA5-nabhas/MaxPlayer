@@ -1,14 +1,12 @@
 package com.maxplayer.app.ui.screens
 
 import android.app.Activity
-import android.app.PictureInPictureParams
 import android.content.ContentValues
 import android.content.Context
 import android.content.pm.ActivityInfo
 import android.graphics.Bitmap
 import android.graphics.Color as AndroidColor
 import android.media.AudioManager
-import android.media.audiofx.Equalizer
 import android.net.Uri
 import android.os.BatteryManager
 import android.os.Build
@@ -17,7 +15,6 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.MediaStore
 import android.provider.Settings
-import android.util.Rational
 import android.util.TypedValue
 import android.view.PixelCopy
 import android.view.View
@@ -82,6 +79,9 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.media3.common.*
 import androidx.media3.common.text.Cue
 import androidx.media3.common.text.CueGroup
@@ -94,6 +94,8 @@ import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.PlayerView
 import androidx.media3.ui.SubtitleView
 import com.maxplayer.app.data.*
+import com.maxplayer.app.MainActivity
+import com.maxplayer.app.player.AudioEffectController
 import com.maxplayer.app.player.SyncRenderersFactory
 import com.maxplayer.app.ui.theme.MaxGreen
 import io.github.anilbeesetti.nextlib.media3ext.ffdecoder.NextRenderersFactory
@@ -138,6 +140,9 @@ fun PlayerScreen(
 ) {
     val context = LocalContext.current
     val activity = context as? Activity
+    val mainActivity = activity as? MainActivity
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val audioEffectController = remember { AudioEffectController() }
     val haptic = LocalHapticFeedback.current
     val audioManager = remember { context.getSystemService(Context.AUDIO_SERVICE) as AudioManager }
 
@@ -282,6 +287,12 @@ fun PlayerScreen(
             controller.hide(WindowInsetsCompat.Type.systemBars())
         }
         onDispose {
+            audioEffectController.release()
+            mainActivity?.onPipPlayPause = null
+            mainActivity?.onPipRewind = null
+            mainActivity?.onPipForward = null
+            mainActivity?.onPipDismissed = null
+            mainActivity?.updatePipParams(active = false, playing = false, autoEnter = false)
             onBackgroundPlayChanged(false)
             activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
             activity?.window?.let { win ->
@@ -397,6 +408,10 @@ fun PlayerScreen(
                 isPlayWhenReady = playWhenReady
             }
 
+            override fun onAudioSessionIdChanged(audioSessionId: Int) {
+                audioEffectController.apply(audioSessionId, settings)
+            }
+
             override fun onPlaybackStateChanged(playbackState: Int) {
                 if (playbackState == Player.STATE_ENDED && settings.autoPlayNext && currentIndex < queue.lastIndex) {
                     seekOnRebuildMs = 0L
@@ -493,14 +508,87 @@ fun PlayerScreen(
         }
     }
 
-    fun enterPip() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && activity != null) {
-            runCatching {
-                val params = PictureInPictureParams.Builder()
-                    .setAspectRatio(Rational(16, 9))
-                    .build()
-                activity.enterPictureInPictureMode(params)
+    // Apply Equalizer, Reverb, Bass Boost & Virtualizer live whenever settings or player change
+    LaunchedEffect(
+        exoPlayer,
+        settings.eqEnabled,
+        settings.eqBandLevelsMb,
+        settings.eqReverbPreset,
+        settings.eqBassBoost,
+        settings.eqVirtualizer
+    ) {
+        audioEffectController.apply(exoPlayer.audioSessionId, settings)
+    }
+
+    // Track whether we were in PiP so closing PiP with X ALWAYS pauses playback immediately
+    var wasInPipMode by remember { mutableStateOf(false) }
+    LaunchedEffect(isInPipMode) {
+        if (isInPipMode) {
+            wasInPipMode = true
+        }
+    }
+
+    // Keep Android PiP RemoteAction Play/Pause button synced live with playback state
+    LaunchedEffect(isPlayWhenReady, settings.autoPip, isBackgroundPlay) {
+        mainActivity?.updatePipParams(
+            active = true,
+            playing = isPlayWhenReady,
+            autoEnter = settings.autoPip && !isBackgroundPlay
+        )
+    }
+
+    // Wire PiP Play/Pause, Rewind, Forward, and X-dismiss callbacks to active exoPlayer
+    DisposableEffect(exoPlayer, settings.seekIntervalSec) {
+        mainActivity?.onPipPlayPause = {
+            if (exoPlayer.playWhenReady) {
+                exoPlayer.pause()
+                isPlayWhenReady = false
+            } else {
+                exoPlayer.play()
+                isPlayWhenReady = true
             }
+        }
+        mainActivity?.onPipRewind = {
+            exoPlayer.seekTo((exoPlayer.currentPosition - settings.seekIntervalSec * 1000L).coerceAtLeast(0L))
+        }
+        mainActivity?.onPipForward = {
+            exoPlayer.seekTo(exoPlayer.currentPosition + settings.seekIntervalSec * 1000L)
+        }
+        mainActivity?.onPipDismissed = {
+            exoPlayer.pause()
+            isPlayWhenReady = false
+            onSavePosition(mediaUri.toString(), exoPlayer.currentPosition.coerceAtLeast(0L), exoPlayer.duration.coerceAtLeast(0L))
+        }
+        onDispose { }
+    }
+
+    // Pause video cleanly on ON_STOP when PiP is closed (X) or app is backgrounded without BG Play
+    DisposableEffect(lifecycleOwner, exoPlayer, isBackgroundPlay) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP) {
+                if (!isInPipMode && (!isBackgroundPlay || wasInPipMode)) {
+                    exoPlayer.pause()
+                    isPlayWhenReady = false
+                    onSavePosition(mediaUri.toString(), exoPlayer.currentPosition.coerceAtLeast(0L), exoPlayer.duration.coerceAtLeast(0L))
+                }
+            } else if (event == Lifecycle.Event.ON_RESUME) {
+                if (!isInPipMode) {
+                    wasInPipMode = false
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    fun enterPip() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && mainActivity != null) {
+            mainActivity.updatePipParams(
+                active = true,
+                playing = isPlayWhenReady,
+                autoEnter = settings.autoPip && !isBackgroundPlay
+            )
+            mainActivity.enterVideoPipMode()
         } else {
             statusBanner = "PiP requires Android 8.0+"
         }
@@ -1430,8 +1518,12 @@ fun PlayerScreen(
                                     icon = Icons.Default.Equalizer,
                                     label = "Equalizer",
                                     size = quickButtonSize,
-                                    active = false,
-                                    onClick = { showEqualizerDialog = true }
+                                    active = settings.eqEnabled,
+                                    onClick = {
+                                        controlsVisible = false
+                                        toolsExpanded = false
+                                        showEqualizerDialog = true
+                                    }
                                 )
                                 LabeledCircleTool(
                                     icon = Icons.Default.Flip,
@@ -1743,6 +1835,15 @@ fun PlayerScreen(
                 }
             }
         }
+        // Full Equalizer Panel (Right-side drawer in landscape/wide, Full-screen in portrait)
+        if (showEqualizerDialog && !isInPipMode) {
+            EqualizerPanel(
+                settings = settings,
+                isSidePanel = isWide,
+                onUpdateSettings = onUpdateSettings,
+                onClose = { showEqualizerDialog = false }
+            )
+        }
     }
 
     // Resume Prompt with "Remember my choice" option (default stays Ask every time)
@@ -2005,13 +2106,7 @@ fun PlayerScreen(
         )
     }
 
-    // 5-Band Hardware Equalizer
-    if (showEqualizerDialog) {
-        EqualizerDialog(
-            audioSessionId = exoPlayer.audioSessionId,
-            onDismiss = { showEqualizerDialog = false }
-        )
-    }
+
 
     // Audio / Subtitle Track Selector
     activeTrackDialog?.let { trackType ->
@@ -2282,64 +2377,4 @@ private fun PlayerSeekBar(
             )
         }
     }
-}
-
-@Composable
-fun EqualizerDialog(
-    audioSessionId: Int,
-    onDismiss: () -> Unit
-) {
-    val eq = remember(audioSessionId) {
-        runCatching {
-            if (audioSessionId != C.AUDIO_SESSION_ID_UNSET && audioSessionId != 0) {
-                Equalizer(0, audioSessionId).apply { setEnabled(true) }
-            } else null
-        }.getOrNull()
-    }
-
-    DisposableEffect(eq) {
-        onDispose {
-            runCatching { eq?.release() }
-        }
-    }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Equalizer") },
-        text = {
-            if (eq == null) {
-                Text("Start playing a video or song first to adjust the Equalizer.")
-            } else {
-                val bandCount = eq.numberOfBands.toInt()
-                val minLevel = eq.bandLevelRange[0].toFloat()
-                val maxLevel = eq.bandLevelRange[1].toFloat()
-                val levels = remember(eq) {
-                    mutableStateListOf<Float>().apply {
-                        for (i in 0 until bandCount) add(eq.getBandLevel(i.toShort()).toFloat())
-                    }
-                }
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    for (i in 0 until bandCount) {
-                        val freqHz = eq.getCenterFreq(i.toShort()) / 1000
-                        val freqLabel = if (freqHz >= 1000) "${freqHz / 1000} kHz" else "$freqHz Hz"
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(freqLabel, modifier = Modifier.width(62.dp), fontSize = 12.sp)
-                            Slider(
-                                value = levels[i],
-                                onValueChange = { v ->
-                                    levels[i] = v
-                                    runCatching { eq.setBandLevel(i.toShort(), v.roundToInt().toShort()) }
-                                },
-                                valueRange = minLevel..maxLevel,
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss) { Text("Close") }
-        }
-    )
 }
