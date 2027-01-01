@@ -220,6 +220,7 @@ class MainActivity : ComponentActivity() {
             var homeNavState by remember { mutableStateOf(HomeNavState()) }
             var showSettings by remember { mutableStateOf(false) }
             var showFullEqualizer by remember { mutableStateOf(false) }
+            var pendingOpenPrivacy by remember { mutableStateOf(false) }
 
             autoPipEnabled = settings.autoPip
 
@@ -425,6 +426,20 @@ class MainActivity : ComponentActivity() {
                             onRescanMedia = { scanMediaInBackground(showPullSpinner = false) },
                             onOpenAllFilesSettings = { openAllFilesAccessSettings() },
                             onOpenEqualizer = { showFullEqualizer = true },
+                            onOpenPrivacy = {
+                                showSettings = false
+                                homeNavState = homeNavState.copy(
+                                    selectedTab = 0,
+                                    selectedFolder = null,
+                                    selectedDirectory = null
+                                )
+                                pendingOpenPrivacy = true
+                            },
+                            onOpenNetworkStream = { url ->
+                                showSettings = false
+                                musicPlayer.pause()
+                                activeQueue = Pair(listOf(Pair(Uri.parse(url), url)), 0)
+                            },
                             onBack = { showSettings = false }
                         )
                     }
@@ -476,7 +491,8 @@ class MainActivity : ComponentActivity() {
                                 musicPlayer.pause()
                                 activeQueue = Pair(listOf(Pair(Uri.parse(url), url)), 0)
                             },
-                            onOpenEqualizer = { showFullEqualizer = true },
+                            openPrivacyRequest = pendingOpenPrivacy,
+                            onPrivacyRequestHandled = { pendingOpenPrivacy = false },
                             onOpenSettings = { showSettings = true },
                             onCreatePlaylist = { name ->
                                 playlists = prefsManager.createPlaylist(name)

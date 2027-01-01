@@ -29,13 +29,15 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -94,7 +96,8 @@ fun HomeScreen(
     onOpenVideo: (VideoItem, List<VideoItem>) -> Unit,
     onOpenAudio: (AudioItem) -> Unit,
     onOpenNetworkStream: (String) -> Unit,
-    onOpenEqualizer: () -> Unit,
+    openPrivacyRequest: Boolean = false,
+    onPrivacyRequestHandled: () -> Unit = {},
     onOpenSettings: () -> Unit,
     onCreatePlaylist: (String) -> Unit,
     onTogglePlaylistItem: (String, String) -> Unit,
@@ -131,8 +134,24 @@ fun HomeScreen(
     val sortByField = settings.sortByField
     val sortAscending = settings.sortAscending
     var showSortDialog by remember { mutableStateOf(false) }
-    var showOverflowMenu by remember { mutableStateOf(false) }
     var musicSubTab by remember { mutableIntStateOf(0) }
+
+    val visibleTabs = remember(settings.showMusicTab) {
+        if (settings.showMusicTab) listOf(0, 1, 2) else listOf(0, 2)
+    }
+    val pagerScope = rememberCoroutineScope()
+    val pagerState = rememberPagerState(
+        initialPage = visibleTabs.indexOf(selectedTab).coerceAtLeast(0),
+        pageCount = { visibleTabs.size }
+    )
+
+    // Open Privacy PIN prompt when navigated from Settings -> Privacy
+    LaunchedEffect(openPrivacyRequest) {
+        if (openPrivacyRequest) {
+            showPinDialog = true
+            onPrivacyRequestHandled()
+        }
+    }
 
     // Multi-select state (supports both Folder selection & Video selection)
     var selectionMode by remember { mutableStateOf(false) }
@@ -219,6 +238,23 @@ fun HomeScreen(
     // Clear selection automatically if the user changes view mode or folder
     LaunchedEffect(selectedTab, videoViewMode, selectedFolder, selectedDirectory) {
         exitSelection()
+    }
+
+    // Sync left/right swipe gestures on Home screen with the active bottom bar tab
+    LaunchedEffect(pagerState.settledPage, visibleTabs) {
+        val tabAtPage = visibleTabs.getOrNull(pagerState.settledPage) ?: 0
+        if (tabAtPage != selectedTab) {
+            exitSelection()
+            setSelectedTab(tabAtPage)
+        }
+    }
+
+    // Sync programmatic tab changes (Back button, Search selection, etc.) into HorizontalPager
+    LaunchedEffect(selectedTab, visibleTabs) {
+        val targetPage = visibleTabs.indexOf(selectedTab).coerceAtLeast(0)
+        if (pagerState.currentPage != targetPage) {
+            pagerState.animateScrollToPage(targetPage)
+        }
     }
 
     // Intercept system Back button inside HomeScreen:
@@ -452,65 +488,28 @@ fun HomeScreen(
                                     Icon(Icons.Default.Tune, contentDescription = "Quick Settings & Sort")
                                 }
                             }
-                            Box {
-                                IconButton(onClick = { showOverflowMenu = true }) {
-                                    Icon(Icons.Default.MoreVert, contentDescription = "Menu")
-                                }
-                                DropdownMenu(expanded = showOverflowMenu, onDismissRequest = { showOverflowMenu = false }) {
-                                    DropdownMenuItem(
-                                        text = { Text("Select") },
-                                        leadingIcon = { Icon(Icons.Default.CheckBox, null) },
-                                        onClick = { showOverflowMenu = false; selectionMode = true }
-                                    )
-                                    if (selectedTab == 0) {
-                                        DropdownMenuItem(
-                                            text = { Text("Network Stream") },
-                                            leadingIcon = { Icon(Icons.Default.RssFeed, null) },
-                                            onClick = { showOverflowMenu = false; showStreamDialog = true }
-                                        )
-                                    }
-                                    DropdownMenuItem(
-                                        text = { Text("Theme (${settings.themeMode.label})") },
-                                        leadingIcon = { Icon(Icons.Default.Palette, null) },
-                                        onClick = {
-                                            showOverflowMenu = false
-                                            val next = when (settings.themeMode) {
-                                                AppThemeMode.DARK -> AppThemeMode.AMOLED
-                                                AppThemeMode.AMOLED -> AppThemeMode.LIGHT
-                                                AppThemeMode.LIGHT -> AppThemeMode.DARK
-                                            }
-                                            onUpdateSettings(settings.copy(themeMode = next))
-                                        }
-                                    )
-                                    DropdownMenuItem(
-                                        text = { Text(if (selectedTab == 1) "Scan music" else "Refresh") },
-                                        leadingIcon = { Icon(Icons.Default.Refresh, null) },
-                                        onClick = { showOverflowMenu = false; onRefresh() }
-                                    )
-                                    DropdownMenuItem(
-                                        text = { Text("Equalizer") },
-                                        leadingIcon = { Icon(Icons.Default.Equalizer, null) },
-                                        onClick = { showOverflowMenu = false; onOpenEqualizer() }
-                                    )
-                                    HorizontalDivider()
-                                    DropdownMenuItem(
-                                        text = { Text("Settings") },
-                                        leadingIcon = { Icon(Icons.Default.Settings, null) },
-                                        onClick = { showOverflowMenu = false; onOpenSettings() }
-                                    )
-                                }
+                            IconButton(onClick = onOpenSettings) {
+                                Icon(Icons.Default.Settings, contentDescription = "Settings")
                             }
                         }
                     }
                 )
             },
             bottomBar = {
-                Column {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .navigationBarsPadding(),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
                     playingAudio?.let { track ->
                         Surface(
                             color = MaterialTheme.colorScheme.surfaceVariant,
+                            shape = RoundedCornerShape(16.dp),
                             tonalElevation = 4.dp,
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 4.dp)
                         ) {
                             Row(
                                 modifier = Modifier
@@ -538,26 +537,82 @@ fun HomeScreen(
                         }
                     }
 
-                    NavigationBar {
-                        NavigationBarItem(
-                            selected = selectedTab == 0,
-                            onClick = { setSelectedTab(0); exitSelection() },
-                            icon = { Icon(Icons.Default.VideoLibrary, contentDescription = "Video") },
-                            label = { Text("Video") }
-                        )
-                        if (settings.showMusicTab) {
-                            NavigationBarItem(
-                                selected = selectedTab == 1,
-                                onClick = { setSelectedTab(1); exitSelection() },
-                                icon = { Icon(Icons.Default.MusicNote, contentDescription = "Music") },
-                                label = { Text("Music") }
-                            )
+                    // Sleek Floating Bottom Dock: Navigation Pill (Video, Music, Playlist) + Separate Network Stream & Downloader Buttons
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        val isLight = settings.themeMode == AppThemeMode.LIGHT
+                        val pillBg = if (isLight) Color.White else Color(0xFF1A1D21)
+                        val pillBorder = if (isLight) Color.Black.copy(alpha = 0.08f) else Color.White.copy(alpha = 0.09f)
+
+                        Surface(
+                            color = pillBg,
+                            shape = RoundedCornerShape(32.dp),
+                            border = BorderStroke(1.dp, pillBorder),
+                            shadowElevation = 6.dp
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 6.dp),
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                FloatingDockTabButton(
+                                    icon = Icons.Default.VideoLibrary,
+                                    contentDescription = "Video",
+                                    selected = selectedTab == 0,
+                                    onClick = {
+                                        exitSelection()
+                                        setSelectedTab(0)
+                                        val idx = visibleTabs.indexOf(0)
+                                        if (idx >= 0) pagerScope.launch { pagerState.animateScrollToPage(idx) }
+                                    }
+                                )
+                                if (settings.showMusicTab) {
+                                    FloatingDockTabButton(
+                                        icon = Icons.Default.MusicNote,
+                                        contentDescription = "Music",
+                                        selected = selectedTab == 1,
+                                        onClick = {
+                                            exitSelection()
+                                            setSelectedTab(1)
+                                            val idx = visibleTabs.indexOf(1)
+                                            if (idx >= 0) pagerScope.launch { pagerState.animateScrollToPage(idx) }
+                                        }
+                                    )
+                                }
+                                FloatingDockTabButton(
+                                    icon = Icons.AutoMirrored.Filled.QueueMusic,
+                                    contentDescription = "Playlist",
+                                    selected = selectedTab == 2,
+                                    onClick = {
+                                        exitSelection()
+                                        setSelectedTab(2)
+                                        val idx = visibleTabs.indexOf(2)
+                                        if (idx >= 0) pagerScope.launch { pagerState.animateScrollToPage(idx) }
+                                    }
+                                )
+                            }
                         }
-                        NavigationBarItem(
-                            selected = selectedTab == 2,
-                            onClick = { setSelectedTab(2); exitSelection() },
-                            icon = { Icon(Icons.AutoMirrored.Filled.QueueMusic, contentDescription = "Playlist") },
-                            label = { Text("Playlist") }
+
+                        Spacer(Modifier.width(10.dp))
+
+                        // Separate Floating Action Buttons: Network Stream & Downloader
+                        FloatingDockActionButton(
+                            icon = Icons.Default.RssFeed,
+                            contentDescription = "Network Stream",
+                            onClick = { showStreamDialog = true }
+                        )
+
+                        Spacer(Modifier.width(8.dp))
+
+                        FloatingDockActionButton(
+                            icon = Icons.Default.Download,
+                            contentDescription = "Downloader",
+                            onClick = { showDownloaderDialog = true }
                         )
                     }
                 }
@@ -634,81 +689,85 @@ fun HomeScreen(
                                 .height(2.dp)
                         )
                     }
-                    Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                        when (selectedTab) {
-                    0 -> VideoTab(
-                        modifier = Modifier.fillMaxSize(),
-                        libraryVideos = libraryVideos,
-                        privateVideos = privateVideos,
-                        positions = positions,
-                        firstSeenMap = firstSeenMap,
-                        playedUris = playedUris,
-                        settings = settings,
-                        showHistory = settings.showHistory,
-                        viewMode = videoViewMode,
-                        selectedFolder = selectedFolder,
-                        selectedDirectory = selectedDirectory,
-                        selectionMode = selectionMode,
-                        selectedUris = selectedUris,
-                        selectedFolders = selectedFolders,
-                        onToggleSelect = { uriStr ->
-                            selectionMode = true
-                            selectedUris = if (uriStr in selectedUris) selectedUris - uriStr else selectedUris + uriStr
-                            if (selectedUris.isEmpty()) selectionMode = false
-                        },
-                        onToggleSelectAllVideos = { allVisibleUris ->
-                            selectionMode = true
-                            val allSelected = allVisibleUris.isNotEmpty() && allVisibleUris.all { it in selectedUris }
-                            selectedUris = if (allSelected) emptySet() else allVisibleUris.toSet()
-                        },
-                        onToggleSelectFolder = { folder ->
-                            selectionMode = true
-                            selectedFolders = if (folder in selectedFolders) selectedFolders - folder else selectedFolders + folder
-                            if (selectedFolders.isEmpty()) selectionMode = false
-                        },
-                        onToggleSelectAllFolders = { allVisibleFolders ->
-                            selectionMode = true
-                            val allSelected = allVisibleFolders.isNotEmpty() && allVisibleFolders.all { it in selectedFolders }
-                            selectedFolders = if (allSelected) emptySet() else allVisibleFolders.toSet()
-                        },
-                        onSelectFolder = { setSelectedFolder(it) },
-                        onSelectDirectory = { setSelectedDirectory(it) },
-                        onChangeViewMode = { mode ->
-                            if (mode == VideoViewMode.PRIVACY) {
-                                showPinDialog = true
-                            } else {
-                                setVideoViewMode(mode)
-                            }
-                        },
-                        sortByField = sortByField,
-                        sortAscending = sortAscending,
-                        onOpenDownloader = { showDownloaderDialog = true },
-                        onOpenStream = { showStreamDialog = true },
-                        onOpenVideo = onOpenVideo,
-                        onAddToPlaylist = { playlistPickerUris = listOf(it.uri.toString()) },
-                        onUnhideFromPrivacy = { video ->
-                            onUpdateSettings(settings.copy(privateUris = settings.privateUris - video.uri.toString()))
-                        }
-                    )
-                    1 -> MusicTab(
-                        modifier = Modifier.fillMaxSize(),
-                        audios = audios,
-                        subTab = musicSubTab,
-                        onSubTabChange = { musicSubTab = it },
-                        onOpenAudio = onOpenAudio,
-                        onAddAudioToPlaylist = { playlistPickerUris = listOf(it.uri.toString()) }
-                    )
-                    2 -> PlaylistTab(
-                        modifier = Modifier.fillMaxSize(),
-                        playlists = playlists,
-                        selectedPlaylistId = selectedPlaylistId,
-                        videos = videos,
-                        audios = audios,
-                        onSelectPlaylist = { setSelectedPlaylistId(it) },
-                        onDeletePlaylist = onDeletePlaylist,
-                        onOpenVideo = onOpenVideo,
-                        onOpenAudio = onOpenAudio
-                    )
+                    HorizontalPager(
+                        state = pagerState,
+                        userScrollEnabled = !selectionMode,
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                    ) { pageIndex ->
+                        when (visibleTabs.getOrElse(pageIndex) { 0 }) {
+                            0 -> VideoTab(
+                                modifier = Modifier.fillMaxSize(),
+                                libraryVideos = libraryVideos,
+                                privateVideos = privateVideos,
+                                positions = positions,
+                                firstSeenMap = firstSeenMap,
+                                playedUris = playedUris,
+                                settings = settings,
+                                showHistory = settings.showHistory,
+                                viewMode = videoViewMode,
+                                selectedFolder = selectedFolder,
+                                selectedDirectory = selectedDirectory,
+                                selectionMode = selectionMode,
+                                selectedUris = selectedUris,
+                                selectedFolders = selectedFolders,
+                                onToggleSelect = { uriStr ->
+                                    selectionMode = true
+                                    selectedUris = if (uriStr in selectedUris) selectedUris - uriStr else selectedUris + uriStr
+                                    if (selectedUris.isEmpty()) selectionMode = false
+                                },
+                                onToggleSelectAllVideos = { allVisibleUris ->
+                                    selectionMode = true
+                                    val allSelected = allVisibleUris.isNotEmpty() && allVisibleUris.all { it in selectedUris }
+                                    selectedUris = if (allSelected) emptySet() else allVisibleUris.toSet()
+                                },
+                                onToggleSelectFolder = { folder ->
+                                    selectionMode = true
+                                    selectedFolders = if (folder in selectedFolders) selectedFolders - folder else selectedFolders + folder
+                                    if (selectedFolders.isEmpty()) selectionMode = false
+                                },
+                                onToggleSelectAllFolders = { allVisibleFolders ->
+                                    selectionMode = true
+                                    val allSelected = allVisibleFolders.isNotEmpty() && allVisibleFolders.all { it in selectedFolders }
+                                    selectedFolders = if (allSelected) emptySet() else allVisibleFolders.toSet()
+                                },
+                                onSelectFolder = { setSelectedFolder(it) },
+                                onSelectDirectory = { setSelectedDirectory(it) },
+                                onChangeViewMode = { mode ->
+                                    if (mode == VideoViewMode.PRIVACY) {
+                                        showPinDialog = true
+                                    } else {
+                                        setVideoViewMode(mode)
+                                    }
+                                },
+                                sortByField = sortByField,
+                                sortAscending = sortAscending,
+                                onOpenVideo = onOpenVideo,
+                                onAddToPlaylist = { playlistPickerUris = listOf(it.uri.toString()) },
+                                onUnhideFromPrivacy = { video ->
+                                    onUpdateSettings(settings.copy(privateUris = settings.privateUris - video.uri.toString()))
+                                }
+                            )
+                            1 -> MusicTab(
+                                modifier = Modifier.fillMaxSize(),
+                                audios = audios,
+                                subTab = musicSubTab,
+                                onSubTabChange = { musicSubTab = it },
+                                onOpenAudio = onOpenAudio,
+                                onAddAudioToPlaylist = { playlistPickerUris = listOf(it.uri.toString()) }
+                            )
+                            else -> PlaylistTab(
+                                modifier = Modifier.fillMaxSize(),
+                                playlists = playlists,
+                                selectedPlaylistId = selectedPlaylistId,
+                                videos = videos,
+                                audios = audios,
+                                onSelectPlaylist = { setSelectedPlaylistId(it) },
+                                onDeletePlaylist = onDeletePlaylist,
+                                onOpenVideo = onOpenVideo,
+                                onOpenAudio = onOpenAudio
+                            )
                         }
                     }
                 }
@@ -1503,8 +1562,6 @@ private fun VideoTab(
     onChangeViewMode: (VideoViewMode) -> Unit,
     sortByField: String,
     sortAscending: Boolean,
-    onOpenDownloader: () -> Unit,
-    onOpenStream: () -> Unit,
     onOpenVideo: (VideoItem, List<VideoItem>) -> Unit,
     onAddToPlaylist: (VideoItem) -> Unit,
     onUnhideFromPrivacy: (VideoItem) -> Unit
@@ -1744,42 +1801,6 @@ private fun VideoTab(
 
             LazyColumn(modifier = modifier.fillMaxSize()) {
                 item {
-                    LazyRow(
-                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        item {
-                            AssistChip(
-                                onClick = { onChangeViewMode(VideoViewMode.ALL_VIDEOS) },
-                                label = { Text("All Videos (${libraryVideos.size})") },
-                                leadingIcon = { Icon(Icons.Default.VideoLibrary, null, Modifier.size(18.dp)) }
-                            )
-                        }
-                        item {
-                            AssistChip(
-                                onClick = onOpenDownloader,
-                                label = { Text("Downloader") },
-                                leadingIcon = { Icon(Icons.Default.Download, null, Modifier.size(18.dp)) }
-                            )
-                        }
-                        item {
-                            AssistChip(
-                                onClick = { onChangeViewMode(VideoViewMode.PRIVACY) },
-                                label = { Text("Privacy") },
-                                leadingIcon = { Icon(Icons.Default.Lock, null, Modifier.size(18.dp)) }
-                            )
-                        }
-                        item {
-                            AssistChip(
-                                onClick = onOpenStream,
-                                label = { Text("Stream") },
-                                leadingIcon = { Icon(Icons.Default.RssFeed, null, Modifier.size(18.dp)) }
-                            )
-                        }
-                    }
-                }
-
-                item {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1891,14 +1912,7 @@ private fun VideoTab(
                     }
                 }
 
-                item {
-                    ListItem(
-                        headlineContent = { Text("Directories") },
-                        supportingContent = { Text("Browse videos by storage path") },
-                        leadingContent = { Icon(Icons.Default.FolderSpecial, null, modifier = Modifier.size(36.dp)) },
-                        modifier = Modifier.clickable { onChangeViewMode(VideoViewMode.DIRECTORIES) }
-                    )
-                }
+
             }
         }
     }
@@ -2380,6 +2394,57 @@ private fun QuickFieldChip(
                 text = label,
                 fontSize = 13.sp,
                 color = if (selected) MaxGreen else MaterialTheme.colorScheme.onSurface
+            )
+        }
+    }
+}
+
+
+@Composable
+private fun FloatingDockTabButton(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    contentDescription: String,
+    selected: Boolean,
+    onClick: () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .width(56.dp)
+            .height(42.dp)
+            .clip(RoundedCornerShape(24.dp))
+            .background(if (selected) MaxGreen.copy(alpha = 0.22f) else Color.Transparent)
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = contentDescription,
+            tint = if (selected) MaxGreen else MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(22.dp)
+        )
+    }
+}
+
+@Composable
+private fun FloatingDockActionButton(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    contentDescription: String,
+    onClick: () -> Unit
+) {
+    Surface(
+        onClick = onClick,
+        color = MaxGreen.copy(alpha = 0.18f),
+        shape = RoundedCornerShape(16.dp),
+        border = BorderStroke(1.dp, MaxGreen.copy(alpha = 0.42f)),
+        shadowElevation = 4.dp,
+        modifier = Modifier.size(52.dp)
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Icon(
+                imageVector = icon,
+                contentDescription = contentDescription,
+                tint = MaxGreen,
+                modifier = Modifier.size(22.dp)
             )
         }
     }

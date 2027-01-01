@@ -41,6 +41,8 @@ fun SettingsScreen(
     onRescanMedia: () -> Unit,
     onOpenAllFilesSettings: () -> Unit,
     onOpenEqualizer: () -> Unit,
+    onOpenPrivacy: () -> Unit,
+    onOpenNetworkStream: (String) -> Unit,
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
@@ -48,12 +50,14 @@ fun SettingsScreen(
     var activeLangDialog by remember { mutableStateOf<LanguageDialogTarget?>(null) }
     var showOrientationDialog by remember { mutableStateOf(false) }
     var showResumeDialog by remember { mutableStateOf(false) }
+    var showStreamDialog by remember { mutableStateOf(false) }
 
     BackHandler {
         when {
             activeLangDialog != null -> activeLangDialog = null
             showOrientationDialog -> showOrientationDialog = false
             showResumeDialog -> showResumeDialog = false
+            showStreamDialog -> showStreamDialog = false
             activeSection == "ROOT" -> onBack()
             else -> activeSection = "ROOT"
         }
@@ -117,6 +121,27 @@ fun SettingsScreen(
                         },
                         leadingContent = { Icon(Icons.Default.Equalizer, null, tint = MaxGreen) },
                         modifier = Modifier.clickable { onOpenEqualizer() }
+                    )
+                }
+                item {
+                    ListItem(
+                        headlineContent = { Text("Privacy") },
+                        supportingContent = {
+                            Text(
+                                if (settings.privateUris.isEmpty()) "PIN-protected private video vault"
+                                else "${settings.privateUris.size} private video${if (settings.privateUris.size == 1) "" else "s"}"
+                            )
+                        },
+                        leadingContent = { Icon(Icons.Default.Lock, null, tint = MaxGreen) },
+                        modifier = Modifier.clickable { onOpenPrivacy() }
+                    )
+                }
+                item {
+                    ListItem(
+                        headlineContent = { Text("Network Stream") },
+                        supportingContent = { Text("Play HTTP / HLS (.m3u8) / DASH / MKV URL") },
+                        leadingContent = { Icon(Icons.Default.RssFeed, null, tint = MaxGreen) },
+                        modifier = Modifier.clickable { showStreamDialog = true }
                     )
                 }
                 item { HorizontalDivider() }
@@ -624,6 +649,33 @@ fun SettingsScreen(
             },
             confirmButton = {
                 TextButton(onClick = { showResumeDialog = false }) { Text("Close") }
+            }
+        )
+    }
+
+    if (showStreamDialog) {
+        var url by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { showStreamDialog = false },
+            title = { Text("Network Stream") },
+            text = {
+                OutlinedTextField(
+                    value = url,
+                    onValueChange = { url = it },
+                    label = { Text("HTTP / HLS (.m3u8) / DASH / MKV URL") },
+                    singleLine = true
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    if (url.isNotBlank()) {
+                        showStreamDialog = false
+                        onOpenNetworkStream(url.trim())
+                    }
+                }) { Text("Play", color = MaxGreen) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showStreamDialog = false }) { Text("Cancel") }
             }
         )
     }
