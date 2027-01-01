@@ -1,0 +1,4 @@
+-keep class androidx.media3.** { *; }
+-keep class io.github.anilbeesetti.nextlib.** { *; }
+-dontwarn androidx.media3.**
+-dontwarn io.github.anilbeesetti.nextlib.**

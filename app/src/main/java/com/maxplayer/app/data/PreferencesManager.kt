@@ -1,0 +1,174 @@
+package com.maxplayer.app.data
+
+import android.content.Context
+import org.json.JSONArray
+import org.json.JSONObject
+import java.util.UUID
+
+class PreferencesManager(context: Context) {
+
+    private val prefs = context.getSharedPreferences("max_player_prefs", Context.MODE_PRIVATE)
+    private val historyPrefs = context.getSharedPreferences("max_player_history", Context.MODE_PRIVATE)
+
+    fun loadSettings(): AppSettings {
+        val theme = runCatching {
+            AppThemeMode.valueOf(prefs.getString("theme_mode", AppThemeMode.DARK.name)!!)
+        }.getOrDefault(AppThemeMode.DARK)
+
+        val resume = runCatching {
+            ResumeMode.valueOf(prefs.getString("resume_mode", ResumeMode.ASK.name)!!)
+        }.getOrDefault(ResumeMode.ASK)
+
+        val decoder = runCatching {
+            DecoderMode.valueOf(prefs.getString("default_decoder", DecoderMode.AUTO.name)!!)
+        }.getOrDefault(DecoderMode.AUTO)
+
+        return AppSettings(
+            themeMode = theme,
+            showHistory = prefs.getBoolean("show_history", true),
+            showMusicTab = prefs.getBoolean("show_music_tab", true),
+            showStatusBarInPlayback = prefs.getBoolean("show_status_bar", true),
+            resumeMode = resume,
+            autoPlayNext = prefs.getBoolean("auto_play_next", true),
+            autoPip = prefs.getBoolean("auto_pip", true),
+            seekIntervalSec = prefs.getInt("seek_interval_sec", 10),
+            doubleTapSeek = prefs.getBoolean("double_tap_seek", true),
+            longPressSpeed = prefs.getFloat("long_press_speed", 2.0f),
+            longPressVibration = prefs.getBoolean("long_press_vibration", true),
+            rememberSpeed = prefs.getBoolean("remember_speed", true),
+            rememberRatio = prefs.getBoolean("remember_ratio", true),
+            rememberBrightness = prefs.getBoolean("remember_brightness", true),
+            defaultDecoder = decoder,
+            preferredAudioLang = prefs.getString("preferred_audio_lang", "te") ?: "te",
+            subtitlesEnabled = prefs.getBoolean("subtitles_enabled", true),
+            subtitleTextSizeSp = prefs.getFloat("subtitle_text_size", 18f),
+            preferredSubtitleLang = prefs.getString("preferred_subtitle_lang", "en") ?: "en",
+            savedSpeed = prefs.getFloat("saved_speed", 1.0f),
+            savedResizeMode = prefs.getInt("saved_resize_mode", 0),
+            savedBrightness = prefs.getFloat("saved_brightness", -1f),
+            excludedFolders = prefs.getStringSet("excluded_folders", emptySet())?.toSet() ?: emptySet()
+        )
+    }
+
+    fun saveSettings(settings: AppSettings) {
+        prefs.edit()
+            .putString("theme_mode", settings.themeMode.name)
+            .putBoolean("show_history", settings.showHistory)
+            .putBoolean("show_music_tab", settings.showMusicTab)
+            .putBoolean("show_status_bar", settings.showStatusBarInPlayback)
+            .putString("resume_mode", settings.resumeMode.name)
+            .putBoolean("auto_play_next", settings.autoPlayNext)
+            .putBoolean("auto_pip", settings.autoPip)
+            .putInt("seek_interval_sec", settings.seekIntervalSec)
+            .putBoolean("double_tap_seek", settings.doubleTapSeek)
+            .putFloat("long_press_speed", settings.longPressSpeed)
+            .putBoolean("long_press_vibration", settings.longPressVibration)
+            .putBoolean("remember_speed", settings.rememberSpeed)
+            .putBoolean("remember_ratio", settings.rememberRatio)
+            .putBoolean("remember_brightness", settings.rememberBrightness)
+            .putString("default_decoder", settings.defaultDecoder.name)
+            .putString("preferred_audio_lang", settings.preferredAudioLang)
+            .putBoolean("subtitles_enabled", settings.subtitlesEnabled)
+            .putFloat("subtitle_text_size", settings.subtitleTextSizeSp)
+            .putString("preferred_subtitle_lang", settings.preferredSubtitleLang)
+            .putFloat("saved_speed", settings.savedSpeed)
+            .putInt("saved_resize_mode", settings.savedResizeMode)
+            .putFloat("saved_brightness", settings.savedBrightness)
+            .putStringSet("excluded_folders", settings.excludedFolders)
+            .apply()
+    }
+
+    fun savePlaybackPosition(uriString: String, positionMs: Long, durationMs: Long) {
+        if (durationMs <= 0L) return
+        // Clear resume position if video is > 96% finished
+        val stored = if (positionMs > (durationMs * 0.96).toLong()) 0L else positionMs
+        historyPrefs.edit().putLong("pos_$uriString", stored).apply()
+    }
+
+    fun getPlaybackPosition(uriString: String): Long {
+        return historyPrefs.getLong("pos_$uriString", 0L)
+    }
+
+    fun getAllPositions(): Map<String, Long> {
+        return historyPrefs.all.entries
+            .filter { it.key.startsWith("pos_") && it.value is Long }
+            .associate { it.key.removePrefix("pos_") to (it.value as Long) }
+    }
+
+    fun loadPlaylists(): List<UserPlaylist> {
+        val raw = prefs.getString("user_playlists", null)
+        if (raw.isNullOrBlank()) {
+            return listOf(UserPlaylist(id = "favorites", name = "My Favorites", itemUris = emptyList()))
+        }
+        return runCatching {
+            val arr = JSONArray(raw)
+            val result = mutableListOf<UserPlaylist>()
+            for (i in 0 until arr.length()) {
+                val obj = arr.getJSONObject(i)
+                val itemsJson = obj.optJSONArray("items") ?: JSONArray()
+                val uris = mutableListOf<String>()
+                for (j in 0 until itemsJson.length()) {
+                    uris.add(itemsJson.getString(j))
+                }
+                result.add(
+                    UserPlaylist(
+                        id = obj.getString("id"),
+                        name = obj.getString("name"),
+                        itemUris = uris
+                    )
+                )
+            }
+            if (result.none { it.id == "favorites" }) {
+                result.add(0, UserPlaylist("favorites", "My Favorites", emptyList()))
+            }
+            result
+        }.getOrElse {
+            listOf(UserPlaylist(id = "favorites", name = "My Favorites", itemUris = emptyList()))
+        }
+    }
+
+    fun savePlaylists(playlists: List<UserPlaylist>) {
+        val arr = JSONArray()
+        playlists.forEach { pl ->
+            val obj = JSONObject()
+            obj.put("id", pl.id)
+            obj.put("name", pl.name)
+            val items = JSONArray()
+            pl.itemUris.forEach { items.put(it) }
+            obj.put("items", items)
+            arr.put(obj)
+        }
+        prefs.edit().putString("user_playlists", arr.toString()).apply()
+    }
+
+    fun createPlaylist(name: String): List<UserPlaylist> {
+        val current = loadPlaylists().toMutableList()
+        current.add(UserPlaylist(id = UUID.randomUUID().toString(), name = name.trim(), itemUris = emptyList()))
+        savePlaylists(current)
+        return current
+    }
+
+    fun toggleItemInPlaylist(playlistId: String, uriString: String): List<UserPlaylist> {
+        val current = loadPlaylists().map { pl ->
+            if (pl.id == playlistId) {
+                val updated = if (uriString in pl.itemUris) {
+                    pl.itemUris - uriString
+                } else {
+                    pl.itemUris + uriString
+                }
+                pl.copy(itemUris = updated)
+            } else {
+                pl
+            }
+        }
+        savePlaylists(current)
+        return current
+    }
+
+    fun deletePlaylist(playlistId: String): List<UserPlaylist> {
+        if (playlistId == "favorites") return loadPlaylists()
+        val updated = loadPlaylists().filterNot { it.id == playlistId }
+        savePlaylists(updated)
+        return updated
+    }
+}
