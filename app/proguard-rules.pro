@@ -2,3 +2,7 @@
 -keep class io.github.anilbeesetti.nextlib.** { *; }
 -dontwarn androidx.media3.**
 -dontwarn io.github.anilbeesetti.nextlib.**
+-dontwarn com.google.errorprone.**
+-dontwarn org.jspecify.**
+-dontwarn org.checkerframework.**
+-dontwarn javax.annotation.**

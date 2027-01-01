@@ -15,6 +15,9 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
+import androidx.compose.material.icons.automirrored.filled.QueueMusic
+import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -181,7 +184,7 @@ fun HomeScreen(
                             enabled = selectedUris.isNotEmpty(),
                             onClick = { playlistPickerUris = selectedUris.toList() }
                         ) {
-                            Icon(Icons.Default.PlaylistAdd, contentDescription = "Add to Playlist")
+                            Icon(Icons.AutoMirrored.Filled.PlaylistAdd, contentDescription = "Add to Playlist")
                         }
                         IconButton(
                             enabled = selectedUris.isNotEmpty(),
@@ -270,7 +273,7 @@ fun HomeScreen(
                                                 color = if (sortMode == mode) MaxGreen else MaterialTheme.colorScheme.onSurface
                                             )
                                         },
-                                        leadingIcon = { Icon(Icons.Default.Sort, null) },
+                                        leadingIcon = { Icon(Icons.AutoMirrored.Filled.Sort, null) },
                                         onClick = { showOverflowMenu = false; sortMode = mode }
                                     )
                                 }
@@ -338,7 +341,7 @@ fun HomeScreen(
                     NavigationBarItem(
                         selected = selectedTab == 2,
                         onClick = { selectedTab = 2; exitSelection() },
-                        icon = { Icon(Icons.Default.QueueMusic, contentDescription = "Playlist") },
+                        icon = { Icon(Icons.AutoMirrored.Filled.QueueMusic, contentDescription = "Playlist") },
                         label = { Text("Playlist") }
                     )
                 }
@@ -779,7 +782,7 @@ private fun VideoTab(
                                                 Icon(Icons.Default.LockOpen, contentDescription = "Unhide", tint = MaxGreen)
                                             }
                                             else -> IconButton(onClick = { onAddToPlaylist(video) }) {
-                                                Icon(Icons.Default.PlaylistAdd, contentDescription = "Add to playlist")
+                                                Icon(Icons.AutoMirrored.Filled.PlaylistAdd, contentDescription = "Add to playlist")
                                             }
                                         }
                                     }
@@ -919,7 +922,7 @@ private fun MusicTab(
                             leadingContent = { Icon(Icons.Default.MusicNote, null, tint = MaxGreen) },
                             trailingContent = {
                                 IconButton(onClick = { onAddAudioToPlaylist(track) }) {
-                                    Icon(Icons.Default.PlaylistAdd, contentDescription = "Add to playlist")
+                                    Icon(Icons.AutoMirrored.Filled.PlaylistAdd, contentDescription = "Add to playlist")
                                 }
                             },
                             modifier = Modifier.clickable { onOpenAudio(track) }
@@ -1029,7 +1032,7 @@ private fun PlaylistTab(
                     supportingContent = { Text("${pl.itemUris.size} item(s)") },
                     leadingContent = {
                         Icon(
-                            if (pl.id == "favorites") Icons.Default.Favorite else Icons.Default.QueueMusic,
+                            if (pl.id == "favorites") Icons.Default.Favorite else Icons.AutoMirrored.Filled.QueueMusic,
                             null,
                             tint = MaxGreen
                         )
