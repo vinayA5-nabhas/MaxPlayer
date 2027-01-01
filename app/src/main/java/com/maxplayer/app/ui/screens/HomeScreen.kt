@@ -63,6 +63,8 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.maxplayer.app.data.*
 import com.maxplayer.app.ui.theme.MaxGreen
 import java.text.SimpleDateFormat
@@ -119,9 +121,14 @@ fun HomeScreen(
     fun setSelectedDirectory(dir: String?) { onNavStateChange(navState.copy(selectedDirectory = dir)) }
     fun setSelectedPlaylistId(id: String?) { onNavStateChange(navState.copy(selectedPlaylistId = id)) }
 
+    val homeDefaultViewMode = if (settings.homeMediaViewMode == "VIDEOS") VideoViewMode.ALL_VIDEOS else VideoViewMode.FOLDERS
+    val isSubVideoMode = videoViewMode == VideoViewMode.RECENT ||
+        videoViewMode == VideoViewMode.PRIVACY ||
+        videoViewMode == VideoViewMode.DIRECTORIES
+
     LaunchedEffect(settings.showHistory, videoViewMode) {
         if (!settings.showHistory && videoViewMode == VideoViewMode.RECENT) {
-            onNavStateChange(navState.copy(videoViewMode = VideoViewMode.FOLDERS))
+            onNavStateChange(navState.copy(videoViewMode = homeDefaultViewMode))
         }
     }
 
@@ -264,7 +271,7 @@ fun HomeScreen(
             selectionMode -> exitSelection()
             selectedTab == 0 && selectedFolder != null -> setSelectedFolder(null)
             selectedTab == 0 && selectedDirectory != null -> setSelectedDirectory(null)
-            selectedTab == 0 && videoViewMode != VideoViewMode.FOLDERS -> setVideoViewMode(VideoViewMode.FOLDERS)
+            selectedTab == 0 && isSubVideoMode -> setVideoViewMode(homeDefaultViewMode)
             selectedTab == 2 && selectedPlaylistId != null -> setSelectedPlaylistId(null)
             selectedTab != 0 -> setSelectedTab(0)
             else -> {
@@ -327,7 +334,6 @@ fun HomeScreen(
                             val title = when {
                                 selectedTab == 0 && selectedFolder != null -> selectedFolder!!
                                 selectedTab == 0 && selectedDirectory != null -> selectedDirectory!!
-                                selectedTab == 0 && videoViewMode == VideoViewMode.ALL_VIDEOS -> "All Videos"
                                 selectedTab == 0 && videoViewMode == VideoViewMode.RECENT -> "Recent"
                                 selectedTab == 0 && videoViewMode == VideoViewMode.DIRECTORIES -> "Directories"
                                 selectedTab == 0 && videoViewMode == VideoViewMode.PRIVACY -> "Privacy Vault"
@@ -341,7 +347,7 @@ fun HomeScreen(
                     },
                     navigationIcon = {
                         val canGoBack = selectionMode ||
-                            (selectedTab == 0 && (selectedFolder != null || selectedDirectory != null || videoViewMode != VideoViewMode.FOLDERS)) ||
+                            (selectedTab == 0 && (selectedFolder != null || selectedDirectory != null || isSubVideoMode)) ||
                             (selectedTab == 2 && selectedPlaylistId != null)
                         if (canGoBack) {
                             IconButton(onClick = {
@@ -349,7 +355,7 @@ fun HomeScreen(
                                     selectionMode -> exitSelection()
                                     selectedTab == 0 && selectedFolder != null -> setSelectedFolder(null)
                                     selectedTab == 0 && selectedDirectory != null -> setSelectedDirectory(null)
-                                    selectedTab == 0 && videoViewMode != VideoViewMode.FOLDERS -> setVideoViewMode(VideoViewMode.FOLDERS)
+                                    selectedTab == 0 && isSubVideoMode -> setVideoViewMode(homeDefaultViewMode)
                                     else -> setSelectedPlaylistId(null)
                                 }
                             }) {
@@ -1050,10 +1056,12 @@ fun HomeScreen(
         )
     }
 
-    // Quick Settings & Sort Bottom Sheet (Folders/Videos only — no Tree, no Layout toggle)
+    // Quick Settings & Sort Centered Popup Dialog (all options + Cancel/Done visible immediately without dragging)
     if (showSortDialog) {
         var tempViewMode by remember(showSortDialog) {
-            mutableStateOf(if (videoViewMode == VideoViewMode.ALL_VIDEOS) VideoViewMode.ALL_VIDEOS else VideoViewMode.FOLDERS)
+            mutableStateOf(
+                if (settings.homeMediaViewMode == "VIDEOS") VideoViewMode.ALL_VIDEOS else VideoViewMode.FOLDERS
+            )
         }
         var tempField by remember(showSortDialog) { mutableStateOf(settings.sortByField) }
         var tempAsc by remember(showSortDialog) { mutableStateOf(settings.sortAscending) }
@@ -1074,197 +1082,223 @@ fun HomeScreen(
             Triple("LOCATION", "Location", Icons.Default.LocationOn)
         )
 
-        ModalBottomSheet(
+        Dialog(
             onDismissRequest = { showSortDialog = false },
-            containerColor = MaterialTheme.colorScheme.surface,
-            shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)
+            properties = DialogProperties(usePlatformDefaultWidth = false)
         ) {
-            Column(
+            Surface(
+                shape = RoundedCornerShape(24.dp),
+                color = MaterialTheme.colorScheme.surface,
+                tonalElevation = 8.dp,
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp)
-                    .padding(bottom = 24.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
+                    .fillMaxWidth(0.92f)
+                    .heightIn(max = 650.dp)
             ) {
-                Text(
-                    text = "Quick Settings",
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.SemiBold
-                )
-
-                // Media view mode: Folders | Videos (no Tree)
-                Text(
-                    text = "Media view mode",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 18.dp)
                 ) {
-                    listOf(VideoViewMode.FOLDERS to "Folders", VideoViewMode.ALL_VIDEOS to "Videos").forEach { (mode, label) ->
-                        val selected = tempViewMode == mode
-                        Surface(
-                            onClick = { tempViewMode = mode },
-                            shape = RoundedCornerShape(22.dp),
-                            color = if (selected) MaxGreen.copy(alpha = 0.16f) else Color.Transparent,
-                            border = BorderStroke(1.dp, if (selected) MaxGreen else MaterialTheme.colorScheme.outlineVariant),
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(vertical = 10.dp),
-                                horizontalArrangement = Arrangement.Center,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                if (selected) {
-                                    Icon(Icons.Default.Check, null, tint = MaxGreen, modifier = Modifier.size(16.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                }
-                                Text(
-                                    text = label,
-                                    color = if (selected) MaxGreen else MaterialTheme.colorScheme.onSurface,
-                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                                    fontSize = 14.sp
-                                )
-                            }
-                        }
-                    }
-                }
+                    Text(
+                        text = "Quick Settings",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.SemiBold
+                    )
 
-                // Sort Options: Title, Duration, Date, Size, Location
-                Text(
-                    text = "Sort",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    sortOptions.forEach { (key, label, icon) ->
-                        val selected = tempField == key
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            modifier = Modifier
-                                .weight(1f)
-                                .clickable { tempField = key }
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(44.dp)
-                                    .clip(RoundedCornerShape(22.dp))
-                                    .background(if (selected) MaxGreen else MaterialTheme.colorScheme.surfaceVariant),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = icon,
-                                    contentDescription = label,
-                                    tint = if (selected) Color.Black else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(22.dp)
-                                )
-                            }
-                            Spacer(Modifier.height(6.dp))
-                            Text(
-                                text = label,
-                                fontSize = 11.sp,
-                                color = if (selected) MaxGreen else MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-                }
+                    Spacer(Modifier.height(14.dp))
 
-                // Ascending / Descending pills
-                val (ascLabel, descLabel) = when (tempField) {
-                    "NAME", "LOCATION" -> "↑ A-Z" to "↓ Z-A"
-                    "DURATION" -> "↑ Shortest" to "↓ Longest"
-                    "SIZE" -> "↑ Smallest" to "↓ Largest"
-                    else -> "↑ Oldest" to "↓ Newest"
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    listOf(true to ascLabel, false to descLabel).forEach { (asc, label) ->
-                        val selected = tempAsc == asc
-                        Surface(
-                            onClick = { tempAsc = asc },
-                            shape = RoundedCornerShape(22.dp),
-                            color = if (selected) MaxGreen.copy(alpha = 0.16f) else Color.Transparent,
-                            border = BorderStroke(1.dp, if (selected) MaxGreen else MaterialTheme.colorScheme.outlineVariant),
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Box(
-                                modifier = Modifier.padding(vertical = 10.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = label,
-                                    color = if (selected) MaxGreen else MaterialTheme.colorScheme.onSurface,
-                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                                    fontSize = 14.sp
-                                )
-                            }
-                        }
-                    }
-                }
-
-                // Fields toggles
-                Text(
-                    text = "Fields",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        QuickFieldChip("Duration", tempDuration, { tempDuration = !tempDuration })
-                        QuickFieldChip("Folder duration", tempFolderDuration, { tempFolderDuration = !tempFolderDuration })
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        QuickFieldChip("Extension", tempExtension, { tempExtension = !tempExtension })
-                        QuickFieldChip("Path", tempPath, { tempPath = !tempPath })
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        QuickFieldChip("Played progress", tempProgress, { tempProgress = !tempProgress })
-                        QuickFieldChip("Resolution", tempResolution, { tempResolution = !tempResolution })
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        QuickFieldChip("Size", tempSize, { tempSize = !tempSize })
-                        QuickFieldChip("Thumbnail", tempThumbnail, { tempThumbnail = !tempThumbnail })
-                    }
-                }
-
-                // Cancel / Done
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
-                    horizontalArrangement = Arrangement.End
-                ) {
-                    TextButton(onClick = { showSortDialog = false }) {
-                        Text("Cancel", color = MaxGreen)
-                    }
-                    Spacer(Modifier.width(8.dp))
-                    TextButton(onClick = {
-                        onUpdateSettings(
-                            settings.copy(
-                                sortByField = tempField,
-                                sortAscending = tempAsc,
-                                showFieldDuration = tempDuration,
-                                showFieldFolderDuration = tempFolderDuration,
-                                showFieldExtension = tempExtension,
-                                showFieldPath = tempPath,
-                                showFieldProgress = tempProgress,
-                                showFieldResolution = tempResolution,
-                                showFieldSize = tempSize,
-                                showFieldThumbnail = tempThumbnail
-                            )
+                    // Scrollable body only if screen is short; Cancel/Done stay pinned below
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f, fill = false)
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        // Media view mode: Folders | Videos (directly controls Home screen display)
+                        Text(
+                            text = "Media view mode",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        if (tempViewMode != videoViewMode && (videoViewMode == VideoViewMode.FOLDERS || videoViewMode == VideoViewMode.ALL_VIDEOS)) {
-                            onNavStateChange(navState.copy(videoViewMode = tempViewMode, selectedFolder = null, selectedDirectory = null))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            listOf(VideoViewMode.FOLDERS to "Folders", VideoViewMode.ALL_VIDEOS to "Videos").forEach { (mode, label) ->
+                                val selected = tempViewMode == mode
+                                Surface(
+                                    onClick = { tempViewMode = mode },
+                                    shape = RoundedCornerShape(22.dp),
+                                    color = if (selected) MaxGreen.copy(alpha = 0.16f) else Color.Transparent,
+                                    border = BorderStroke(1.dp, if (selected) MaxGreen else MaterialTheme.colorScheme.outlineVariant),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(vertical = 9.dp),
+                                        horizontalArrangement = Arrangement.Center,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        if (selected) {
+                                            Icon(Icons.Default.Check, null, tint = MaxGreen, modifier = Modifier.size(16.dp))
+                                            Spacer(Modifier.width(6.dp))
+                                        }
+                                        Text(
+                                            text = label,
+                                            color = if (selected) MaxGreen else MaterialTheme.colorScheme.onSurface,
+                                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                            fontSize = 14.sp
+                                        )
+                                    }
+                                }
+                            }
                         }
-                        showSortDialog = false
-                    }) {
-                        Text("Done", color = MaxGreen, fontWeight = FontWeight.SemiBold)
+
+                        // Sort Options: Title, Duration, Date, Size, Location
+                        Text(
+                            text = "Sort",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            sortOptions.forEach { (key, label, icon) ->
+                                val selected = tempField == key
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clickable { tempField = key }
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(42.dp)
+                                            .clip(RoundedCornerShape(21.dp))
+                                            .background(if (selected) MaxGreen else MaterialTheme.colorScheme.surfaceVariant),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = icon,
+                                            contentDescription = label,
+                                            tint = if (selected) Color.Black else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+                                    Spacer(Modifier.height(5.dp))
+                                    Text(
+                                        text = label,
+                                        fontSize = 11.sp,
+                                        color = if (selected) MaxGreen else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+
+                        // Ascending / Descending pills
+                        val (ascLabel, descLabel) = when (tempField) {
+                            "NAME", "LOCATION" -> "↑ A-Z" to "↓ Z-A"
+                            "DURATION" -> "↑ Shortest" to "↓ Longest"
+                            "SIZE" -> "↑ Smallest" to "↓ Largest"
+                            else -> "↑ Oldest" to "↓ Newest"
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            listOf(true to ascLabel, false to descLabel).forEach { (asc, label) ->
+                                val selected = tempAsc == asc
+                                Surface(
+                                    onClick = { tempAsc = asc },
+                                    shape = RoundedCornerShape(22.dp),
+                                    color = if (selected) MaxGreen.copy(alpha = 0.16f) else Color.Transparent,
+                                    border = BorderStroke(1.dp, if (selected) MaxGreen else MaterialTheme.colorScheme.outlineVariant),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Box(
+                                        modifier = Modifier.padding(vertical = 9.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            text = label,
+                                            color = if (selected) MaxGreen else MaterialTheme.colorScheme.onSurface,
+                                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                            fontSize = 14.sp
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        // Fields toggles
+                        Text(
+                            text = "Fields",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                QuickFieldChip("Duration", tempDuration, { tempDuration = !tempDuration })
+                                QuickFieldChip("Folder duration", tempFolderDuration, { tempFolderDuration = !tempFolderDuration })
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                QuickFieldChip("Extension", tempExtension, { tempExtension = !tempExtension })
+                                QuickFieldChip("Path", tempPath, { tempPath = !tempPath })
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                QuickFieldChip("Played progress", tempProgress, { tempProgress = !tempProgress })
+                                QuickFieldChip("Resolution", tempResolution, { tempResolution = !tempResolution })
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                QuickFieldChip("Size", tempSize, { tempSize = !tempSize })
+                                QuickFieldChip("Thumbnail", tempThumbnail, { tempThumbnail = !tempThumbnail })
+                            }
+                        }
+                    }
+
+                    Spacer(Modifier.height(12.dp))
+
+                    // Pinned Cancel / Done footer
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End
+                    ) {
+                        TextButton(onClick = { showSortDialog = false }) {
+                            Text("Cancel", color = MaxGreen)
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        TextButton(onClick = {
+                            val persistedMode = if (tempViewMode == VideoViewMode.ALL_VIDEOS) "VIDEOS" else "FOLDERS"
+                            onUpdateSettings(
+                                settings.copy(
+                                    homeMediaViewMode = persistedMode,
+                                    sortByField = tempField,
+                                    sortAscending = tempAsc,
+                                    showFieldDuration = tempDuration,
+                                    showFieldFolderDuration = tempFolderDuration,
+                                    showFieldExtension = tempExtension,
+                                    showFieldPath = tempPath,
+                                    showFieldProgress = tempProgress,
+                                    showFieldResolution = tempResolution,
+                                    showFieldSize = tempSize,
+                                    showFieldThumbnail = tempThumbnail
+                                )
+                            )
+                            onNavStateChange(
+                                navState.copy(
+                                    selectedTab = 0,
+                                    videoViewMode = tempViewMode,
+                                    selectedFolder = null,
+                                    selectedDirectory = null
+                                )
+                            )
+                            showSortDialog = false
+                        }) {
+                            Text("Done", color = MaxGreen, fontWeight = FontWeight.SemiBold)
+                        }
                     }
                 }
             }

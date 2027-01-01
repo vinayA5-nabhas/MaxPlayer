@@ -81,6 +81,7 @@ class PreferencesManager(context: Context) {
             eqVirtualizer = prefs.getInt("eq_virtualizer", 0).coerceIn(0, 1000),
             eqCustomPresets = parseCustomPresets(prefs.getString("eq_custom_presets", "[]")),
             volumeBoostEnabled = prefs.getBoolean("volume_boost_enabled", false),
+            homeMediaViewMode = prefs.getString("home_media_view_mode", "FOLDERS") ?: "FOLDERS",
             sortByField = prefs.getString("sort_by_field", "NAME") ?: "NAME",
             sortAscending = prefs.getBoolean("sort_ascending", true),
             showFieldDuration = prefs.getBoolean("show_field_duration", true),
@@ -139,6 +140,7 @@ class PreferencesManager(context: Context) {
             .putInt("eq_virtualizer", settings.eqVirtualizer)
             .putString("eq_custom_presets", serializeCustomPresets(settings.eqCustomPresets))
             .putBoolean("volume_boost_enabled", settings.volumeBoostEnabled)
+            .putString("home_media_view_mode", settings.homeMediaViewMode)
             .putString("sort_by_field", settings.sortByField)
             .putBoolean("sort_ascending", settings.sortAscending)
             .putBoolean("show_field_duration", settings.showFieldDuration)

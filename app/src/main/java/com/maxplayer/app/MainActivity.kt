@@ -217,7 +217,13 @@ class MainActivity : ComponentActivity() {
             var positions by remember { mutableStateOf(prefsManager.getAllPositions()) }
             var firstSeenMap by remember { mutableStateOf<Map<String, Long>>(emptyMap()) }
             var playedUris by remember { mutableStateOf(prefsManager.getPlayedUris()) }
-            var homeNavState by remember { mutableStateOf(HomeNavState()) }
+            var homeNavState by remember {
+                mutableStateOf(
+                    HomeNavState(
+                        videoViewMode = if (settings.homeMediaViewMode == "VIDEOS") VideoViewMode.ALL_VIDEOS else VideoViewMode.FOLDERS
+                    )
+                )
+            }
             var showSettings by remember { mutableStateOf(false) }
             var showFullEqualizer by remember { mutableStateOf(false) }
             var pendingOpenPrivacy by remember { mutableStateOf(false) }

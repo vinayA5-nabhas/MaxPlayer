@@ -115,6 +115,7 @@ data class AppSettings(
     val eqVirtualizer: Int = 0,
     val eqCustomPresets: List<EqPreset> = emptyList(),
     val volumeBoostEnabled: Boolean = false,
+    val homeMediaViewMode: String = "FOLDERS", // FOLDERS or VIDEOS
     val sortByField: String = "NAME", // NAME, DURATION, DATE, SIZE, LOCATION
     val sortAscending: Boolean = true,
     val showFieldDuration: Boolean = true,
