@@ -2,11 +2,25 @@ package com.maxplayer.app.ui.screens
 
 import android.app.DownloadManager
 import android.content.Context
+import android.graphics.Bitmap
+import android.media.MediaMetadataRetriever
 import android.net.Uri
+import android.os.Build
 import android.os.Environment
+import android.util.LruCache
+import android.util.Size
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
@@ -57,6 +71,7 @@ fun HomeScreen(
     audios: List<AudioItem>,
     playlists: List<UserPlaylist>,
     positions: Map<String, Long>,
+    firstSeenMap: Map<String, Long>,
     settings: AppSettings,
     hasPermission: Boolean,
     playingAudio: AudioItem?,
@@ -75,7 +90,8 @@ fun HomeScreen(
     onCreatePlaylist: (String) -> Unit,
     onTogglePlaylistItem: (String, String) -> Unit,
     onAddItemsToPlaylist: (String, Collection<String>) -> Unit,
-    onDeletePlaylist: (String) -> Unit
+    onDeletePlaylist: (String) -> Unit,
+    onExitApp: () -> Unit
 ) {
     val context = LocalContext.current
     var selectedTab by remember { mutableIntStateOf(0) }
@@ -119,9 +135,33 @@ fun HomeScreen(
         videos.filter { it.uri.toString() in settings.privateUris }
     }
 
+    var lastBackPressMs by remember { mutableLongStateOf(0L) }
+
     fun exitSelection() {
         selectionMode = false
         selectedUris = emptySet()
+    }
+
+    // Intercept system Back button inside HomeScreen:
+    // Go back through inner screens first; only quit the app on double-press Back at the root Video screen.
+    BackHandler(enabled = !showSearch) {
+        when {
+            selectionMode -> exitSelection()
+            selectedTab == 0 && selectedFolder != null -> selectedFolder = null
+            selectedTab == 0 && selectedDirectory != null -> selectedDirectory = null
+            selectedTab == 0 && videoViewMode != VideoViewMode.FOLDERS -> videoViewMode = VideoViewMode.FOLDERS
+            selectedTab == 2 && selectedPlaylistId != null -> selectedPlaylistId = null
+            selectedTab != 0 -> selectedTab = 0
+            else -> {
+                val now = System.currentTimeMillis()
+                if (now - lastBackPressMs < 2000L) {
+                    onExitApp()
+                } else {
+                    lastBackPressMs = now
+                    Toast.makeText(context, "Press back again to exit", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
     }
 
     // Dedicated, distraction-free Search Screen matching clean full-screen dark design
@@ -403,6 +443,7 @@ fun HomeScreen(
                     libraryVideos = libraryVideos,
                     privateVideos = privateVideos,
                     positions = positions,
+                    firstSeenMap = firstSeenMap,
                     showHistory = settings.showHistory,
                     viewMode = videoViewMode,
                     selectedFolder = selectedFolder,
@@ -922,6 +963,7 @@ private fun VideoTab(
     libraryVideos: List<VideoItem>,
     privateVideos: List<VideoItem>,
     positions: Map<String, Long>,
+    firstSeenMap: Map<String, Long>,
     showHistory: Boolean,
     viewMode: VideoViewMode,
     selectedFolder: String?,
@@ -985,7 +1027,19 @@ private fun VideoTab(
                     )
                 }
             } else {
+                val totalBytes = remember(list) { list.sumOf { it.sizeBytes } }
+                val nowMs = System.currentTimeMillis()
+                val fortyEightHoursMs = 48L * 60L * 60L * 1000L
+
                 LazyColumn(modifier = modifier.fillMaxSize()) {
+                    item {
+                        Text(
+                            text = "${list.size} VIDEOS   ${MediaRepository.formatSize(totalBytes)}",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
+                        )
+                    }
                     items(list, key = { it.uri.toString() }) { video ->
                         val uriStr = video.uri.toString()
                         val isSelected = uriStr in selectedUris
@@ -993,52 +1047,95 @@ private fun VideoTab(
                         val progress = if (video.durationMs > 0L && watchedMs > 0L) {
                             (watchedMs.toFloat() / video.durationMs.toFloat()).coerceIn(0f, 1f)
                         } else 0f
+                        val firstSeen = firstSeenMap[uriStr] ?: nowMs
+                        val isNew = (nowMs - firstSeen) < fortyEightHoursMs
 
                         Column(
-                            modifier = Modifier.combinedClickable(
-                                onClick = {
-                                    if (selectionMode) onToggleSelect(uriStr)
-                                    else onOpenVideo(video, list)
-                                },
-                                onLongClick = { onToggleSelect(uriStr) }
-                            )
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .combinedClickable(
+                                    onClick = {
+                                        if (selectionMode) onToggleSelect(uriStr)
+                                        else onOpenVideo(video, list)
+                                    },
+                                    onLongClick = { onToggleSelect(uriStr) }
+                                )
+                                .padding(horizontal = 14.dp, vertical = 8.dp)
                         ) {
-                            ListItem(
-                                headlineContent = {
-                                    Text(video.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                },
-                                supportingContent = {
-                                    val res = if (video.height > 0) " • ${video.height}p" else ""
-                                    Text("${MediaRepository.formatDuration(video.durationMs)} • ${MediaRepository.formatSize(video.sizeBytes)}$res")
-                                },
-                                leadingContent = {
-                                    if (selectionMode) {
-                                        Checkbox(checked = isSelected, onCheckedChange = { onToggleSelect(uriStr) })
-                                    } else {
-                                        Icon(Icons.Default.PlayCircleOutline, null, tint = MaxGreen, modifier = Modifier.size(34.dp))
-                                    }
-                                },
-                                trailingContent = {
-                                    if (viewMode == VideoViewMode.PRIVACY) {
-                                        IconButton(onClick = { onUnhideFromPrivacy(video) }) {
-                                            Icon(Icons.Default.LockOpen, contentDescription = "Unhide", tint = MaxGreen)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                if (selectionMode) {
+                                    Checkbox(
+                                        checked = isSelected,
+                                        onCheckedChange = { onToggleSelect(uriStr) },
+                                        modifier = Modifier.padding(end = 6.dp)
+                                    )
+                                }
+
+                                // Real video frame thumbnail with duration overlay & resume progress bar
+                                VideoThumbnail(
+                                    uri = video.uri,
+                                    durationMs = video.durationMs,
+                                    progress = progress,
+                                    modifier = Modifier
+                                        .width(116.dp)
+                                        .height(68.dp)
+                                )
+
+                                Spacer(Modifier.width(12.dp))
+
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Text(
+                                        text = video.title,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.Medium,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        if (isNew) {
+                                            Surface(
+                                                color = Color(0xFFE53935),
+                                                shape = RoundedCornerShape(4.dp)
+                                            ) {
+                                                Text(
+                                                    text = "NEW",
+                                                    color = Color.White,
+                                                    fontSize = 10.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                                )
+                                            }
                                         }
-                                    } else {
-                                        IconButton(onClick = { onAddToPlaylist(video) }) {
-                                            Icon(Icons.AutoMirrored.Filled.PlaylistAdd, contentDescription = "Add to playlist")
-                                        }
+                                        val res = if (video.height > 0) " • ${video.height}p" else ""
+                                        Text(
+                                            text = "${MediaRepository.formatSize(video.sizeBytes)}$res",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1
+                                        )
                                     }
                                 }
-                            )
-                            if (progress > 0f) {
-                                LinearProgressIndicator(
-                                    progress = { progress },
-                                    color = MaxGreen,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 16.dp)
-                                        .height(2.dp)
-                                )
+
+                                if (viewMode == VideoViewMode.PRIVACY) {
+                                    IconButton(onClick = { onUnhideFromPrivacy(video) }) {
+                                        Icon(Icons.Default.LockOpen, contentDescription = "Unhide", tint = MaxGreen)
+                                    }
+                                } else {
+                                    IconButton(onClick = { onAddToPlaylist(video) }) {
+                                        Icon(Icons.AutoMirrored.Filled.PlaylistAdd, contentDescription = "Add to playlist")
+                                    }
+                                }
                             }
                         }
                     }
@@ -1282,5 +1379,120 @@ private fun PlaylistTab(
                 )
             }
         }
+    }
+}
+
+
+private object ThumbnailCache {
+    private val cache = LruCache<String, Bitmap>(160)
+    fun get(key: String): Bitmap? = cache.get(key)
+    fun put(key: String, bitmap: Bitmap) { cache.put(key, bitmap) }
+}
+
+@Composable
+private fun VideoThumbnail(
+    uri: Uri,
+    durationMs: Long,
+    progress: Float,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val key = uri.toString()
+    var bitmap by remember(key) { mutableStateOf(ThumbnailCache.get(key)) }
+
+    LaunchedEffect(key) {
+        if (bitmap == null) {
+            val loaded = withContext(Dispatchers.IO) {
+                loadVideoFrame(context, uri)
+            }
+            if (loaded != null) {
+                ThumbnailCache.put(key, loaded)
+                bitmap = loaded
+            }
+        }
+    }
+
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(6.dp))
+            .background(Color(0xFF1E1E1E))
+    ) {
+        val bmp = bitmap
+        if (bmp != null) {
+            Image(
+                bitmap = bmp.asImageBitmap(),
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+        } else {
+            Icon(
+                imageVector = Icons.Default.Movie,
+                contentDescription = null,
+                tint = Color.White.copy(alpha = 0.25f),
+                modifier = Modifier
+                    .size(28.dp)
+                    .align(Alignment.Center)
+            )
+        }
+
+        if (durationMs > 0L) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(4.dp)
+                    .clip(RoundedCornerShape(4.dp))
+                    .background(Color.Black.copy(alpha = 0.72f))
+                    .padding(horizontal = 5.dp, vertical = 1.dp)
+            ) {
+                Text(
+                    text = MediaRepository.formatDuration(durationMs),
+                    color = Color.White,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Medium
+                )
+            }
+        }
+
+        if (progress > 0f) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(2.5.dp)
+                    .align(Alignment.BottomCenter)
+                    .background(Color.White.copy(alpha = 0.28f))
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(progress.coerceIn(0f, 1f))
+                        .fillMaxHeight()
+                        .background(MaxGreen)
+                )
+            }
+        }
+    }
+}
+
+private fun loadVideoFrame(context: Context, uri: Uri): Bitmap? {
+    // 1. Fast OS-cached thumbnail on Android 10+ for content:// MediaStore URIs
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && uri.scheme == "content") {
+        runCatching {
+            return context.contentResolver.loadThumbnail(uri, Size(320, 180), null)
+        }
+    }
+    // 2. Fallback for file:// paths (from All Files Access scan) or unindexed MKV files
+    val retriever = MediaMetadataRetriever()
+    return try {
+        if (uri.scheme == "file" && uri.path != null) {
+            retriever.setDataSource(uri.path)
+        } else {
+            retriever.setDataSource(context, uri)
+        }
+        retriever.getFrameAtTime(1_000_000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+            ?: retriever.frameAtTime
+    } catch (_: Throwable) {
+        null
+    } finally {
+        runCatching { retriever.release() }
     }
 }

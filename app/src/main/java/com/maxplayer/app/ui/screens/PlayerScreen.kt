@@ -23,6 +23,7 @@ import android.view.ViewGroup
 import android.view.WindowManager
 import android.widget.FrameLayout
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.OptIn
@@ -181,6 +182,22 @@ fun PlayerScreen(
             seekOnRebuildMs = positionMs
             externalSubtitleUri = uri
             statusBanner = "External subtitle loaded"
+        }
+    }
+
+    // Pressing system Back inside the player closes any open dialog first, or returns to the Home screen (never quits the app)
+    BackHandler {
+        when {
+            showOverflowMenu -> showOverflowMenu = false
+            showQueueDialog -> showQueueDialog = false
+            showAspectDialog -> showAspectDialog = false
+            showSleepDialog -> showSleepDialog = false
+            showMediaInfoDialog -> showMediaInfoDialog = false
+            showAudioSyncDialog -> showAudioSyncDialog = false
+            showEqualizerDialog -> showEqualizerDialog = false
+            activeTrackDialog != null -> activeTrackDialog = null
+            isLocked -> statusBanner = "Screen is locked — tap the lock icon to unlock"
+            else -> onClose()
         }
     }
 

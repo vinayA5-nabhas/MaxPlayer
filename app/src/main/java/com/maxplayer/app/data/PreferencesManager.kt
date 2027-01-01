@@ -206,4 +206,23 @@ class PreferencesManager(context: Context) {
         savePlaylists(updated)
         return updated
     }
+
+    // Track when each video URI was first discovered so the NEW badge stays for 48 hours
+    private val firstSeenPrefs = context.getSharedPreferences("max_player_first_seen", Context.MODE_PRIVATE)
+
+    fun recordAndGetFirstSeenMap(videoUris: Collection<String>): Map<String, Long> {
+        val now = System.currentTimeMillis()
+        val editor = firstSeenPrefs.edit()
+        var changed = false
+        for (uri in videoUris) {
+            if (!firstSeenPrefs.contains(uri)) {
+                editor.putLong(uri, now)
+                changed = true
+            }
+        }
+        if (changed) editor.apply()
+        return firstSeenPrefs.all.entries
+            .mapNotNull { (k, v) -> (v as? Long)?.let { k to it } }
+            .toMap()
+    }
 }

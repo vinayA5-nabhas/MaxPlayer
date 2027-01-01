@@ -96,6 +96,7 @@ class MainActivity : ComponentActivity() {
             var settings by remember { mutableStateOf(prefsManager.loadSettings()) }
             var playlists by remember { mutableStateOf(prefsManager.loadPlaylists()) }
             var positions by remember { mutableStateOf(prefsManager.getAllPositions()) }
+            var firstSeenMap by remember { mutableStateOf<Map<String, Long>>(emptyMap()) }
             var showSettings by remember { mutableStateOf(false) }
 
             autoPipEnabled = settings.autoPip
@@ -133,9 +134,11 @@ class MainActivity : ComponentActivity() {
 
                 fun scanMedia() {
                     scope.launch {
-                        videos = MediaRepository.loadVideos(this@MainActivity)
+                        val scannedVideos = MediaRepository.loadVideos(this@MainActivity)
+                        videos = scannedVideos
                         audios = MediaRepository.loadAudio(this@MainActivity)
                         positions = prefsManager.getAllPositions()
+                        firstSeenMap = prefsManager.recordAndGetFirstSeenMap(scannedVideos.map { it.uri.toString() })
                     }
                 }
 
@@ -221,6 +224,7 @@ class MainActivity : ComponentActivity() {
                             audios = audios,
                             playlists = playlists,
                             positions = positions,
+                            firstSeenMap = firstSeenMap,
                             settings = settings,
                             hasPermission = hasPermission,
                             playingAudio = playingAudio,
@@ -268,7 +272,8 @@ class MainActivity : ComponentActivity() {
                             },
                             onDeletePlaylist = { plId ->
                                 playlists = prefsManager.deletePlaylist(plId)
-                            }
+                            },
+                            onExitApp = { finish() }
                         )
                     }
                 }
