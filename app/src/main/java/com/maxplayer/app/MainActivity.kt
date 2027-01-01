@@ -29,7 +29,10 @@ import com.maxplayer.app.data.*
 import com.maxplayer.app.ui.screens.HomeScreen
 import com.maxplayer.app.ui.screens.PlayerScreen
 import com.maxplayer.app.ui.screens.SettingsScreen
+import com.maxplayer.app.ui.screens.SplashScreen
 import com.maxplayer.app.ui.theme.MaxPlayerTheme
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -112,6 +115,9 @@ class MainActivity : ComponentActivity() {
                 var videos by remember { mutableStateOf<List<VideoItem>>(emptyList()) }
                 var audios by remember { mutableStateOf<List<AudioItem>>(emptyList()) }
                 var isRefreshing by remember { mutableStateOf(false) }
+                var isBackgroundScanning by remember { mutableStateOf(false) }
+                var showSplash by remember { mutableStateOf(externalUri == null) }
+                var activeScanJob by remember { mutableStateOf<Job?>(null) }
 
                 var activeQueue by remember {
                     mutableStateOf<Pair<List<Pair<Uri, String>>, Int>?>(
@@ -136,24 +142,64 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
-                fun scanMedia(showSpinner: Boolean = false) {
-                    scope.launch {
+                // Non-blocking background deep media scan (cancels any stale overlapping scan)
+                fun scanMediaInBackground(showPullSpinner: Boolean = false) {
+                    activeScanJob?.cancel()
+                    activeScanJob = scope.launch {
                         val startTime = System.currentTimeMillis()
-                        if (showSpinner) isRefreshing = true
+                        if (showPullSpinner) isRefreshing = true
+                        isBackgroundScanning = true
                         try {
-                            val scannedVideos = MediaRepository.loadVideos(this@MainActivity)
+                            val videosDeferred = async { MediaRepository.loadVideos(this@MainActivity) }
+                            val audiosDeferred = async { MediaRepository.loadAudio(this@MainActivity) }
+                            val scannedVideos = videosDeferred.await()
+                            val scannedAudios = audiosDeferred.await()
+
                             videos = scannedVideos
-                            audios = MediaRepository.loadAudio(this@MainActivity)
+                            audios = scannedAudios
                             positions = prefsManager.getAllPositions()
                             firstSeenMap = prefsManager.recordAndGetFirstSeenMap(scannedVideos.map { it.uri.toString() })
                             playedUris = prefsManager.getPlayedUris()
+
+                            // Persist cache silently so next startup is instant
+                            MediaRepository.saveCachedLibrary(this@MainActivity, scannedVideos, scannedAudios)
                         } finally {
-                            if (showSpinner) {
+                            if (showPullSpinner) {
                                 val elapsed = System.currentTimeMillis() - startTime
                                 if (elapsed < 350L) delay(350L - elapsed)
                                 isRefreshing = false
                             }
+                            isBackgroundScanning = false
                         }
+                    }
+                }
+
+                // Initial splash sequence: load cached / fast index during splash animation, then kick off background deep scan
+                LaunchedEffect(Unit) {
+                    if (showSplash) {
+                        val splashStart = System.currentTimeMillis()
+                        if (hasPermission) {
+                            val cached = MediaRepository.loadCachedLibrary(this@MainActivity)
+                            if (cached != null && (cached.first.isNotEmpty() || cached.second.isNotEmpty())) {
+                                videos = cached.first
+                                audios = cached.second
+                                firstSeenMap = prefsManager.recordAndGetFirstSeenMap(cached.first.map { it.uri.toString() })
+                            } else {
+                                val fastVideos = MediaRepository.loadVideosFast(this@MainActivity)
+                                if (fastVideos.isNotEmpty()) {
+                                    videos = fastVideos
+                                    firstSeenMap = prefsManager.recordAndGetFirstSeenMap(fastVideos.map { it.uri.toString() })
+                                }
+                            }
+                            // Start full deep storage scan quietly in the background
+                            scanMediaInBackground(showPullSpinner = false)
+                        }
+                        val elapsed = System.currentTimeMillis() - splashStart
+                        val minSplashMs = 850L
+                        if (elapsed < minSplashMs) delay(minSplashMs - elapsed)
+                        showSplash = false
+                    } else if (hasPermission) {
+                        scanMediaInBackground(showPullSpinner = false)
                     }
                 }
 
@@ -161,7 +207,7 @@ class MainActivity : ComponentActivity() {
                     ActivityResultContracts.RequestPermission()
                 ) { granted ->
                     hasPermission = granted
-                    if (granted) scanMedia()
+                    if (granted) scanMediaInBackground(showPullSpinner = false)
                 }
 
                 fun requestStorageAccess() {
@@ -172,14 +218,14 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
-                // Automatically re-check All Files Access and scan immediately when returning from Settings
+                // Silently refresh in background when returning from Settings or another app
                 DisposableEffect(lifecycleOwner) {
                     val observer = LifecycleEventObserver { _, event ->
                         if (event == Lifecycle.Event.ON_RESUME) {
                             val grantedNow = hasStorageAccess()
                             hasPermission = grantedNow
-                            if (grantedNow) {
-                                scanMedia()
+                            if (grantedNow && !showSplash) {
+                                scanMediaInBackground(showPullSpinner = false)
                             }
                         }
                     }
@@ -187,14 +233,13 @@ class MainActivity : ComponentActivity() {
                     onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
                 }
 
-                LaunchedEffect(hasPermission) {
-                    if (hasPermission) scanMedia()
-                }
-
                 val currentQueue = activeQueue
                 isVideoActive = currentQueue != null
 
                 when {
+                    showSplash && currentQueue == null -> {
+                        SplashScreen()
+                    }
                     currentQueue != null -> {
                         PlayerScreen(
                             queue = currentQueue.first,
@@ -231,7 +276,7 @@ class MainActivity : ComponentActivity() {
                                 settings = updated
                                 prefsManager.saveSettings(updated)
                             },
-                            onRescanMedia = { scanMedia() },
+                            onRescanMedia = { scanMediaInBackground(showPullSpinner = false) },
                             onOpenAllFilesSettings = { openAllFilesAccessSettings() },
                             onBack = { showSettings = false }
                         )
@@ -249,6 +294,7 @@ class MainActivity : ComponentActivity() {
                             settings = settings,
                             hasPermission = hasPermission,
                             isRefreshing = isRefreshing,
+                            isBackgroundScanning = isBackgroundScanning,
                             playingAudio = playingAudio,
                             isAudioPlaying = isAudioPlaying,
                             musicAudioSessionId = musicPlayer.audioSessionId,
@@ -265,7 +311,7 @@ class MainActivity : ComponentActivity() {
                                 playingAudio = null
                             },
                             onRequestPermission = { requestStorageAccess() },
-                            onRefresh = { scanMedia(showSpinner = true) },
+                            onRefresh = { scanMediaInBackground(showPullSpinner = true) },
                             onOpenVideo = { video, list ->
                                 musicPlayer.pause()
                                 prefsManager.markVideoPlayed(video.uri.toString())

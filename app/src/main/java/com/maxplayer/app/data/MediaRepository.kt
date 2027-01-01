@@ -10,6 +10,8 @@ import android.os.storage.StorageManager
 import android.provider.MediaStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
 import java.io.File
 import java.util.Locale
 
@@ -370,5 +372,163 @@ object MediaRepository {
         } else {
             String.format(Locale.US, "%.1f MB", mb)
         }
+    }
+
+    private const val CACHE_FILE_NAME = "maxplayer_media_cache_v1.json"
+
+    suspend fun loadCachedLibrary(context: Context): Pair<List<VideoItem>, List<AudioItem>>? = withContext(Dispatchers.IO) {
+        val file = File(context.cacheDir, CACHE_FILE_NAME)
+        if (!file.exists()) return@withContext null
+        runCatching {
+            val root = JSONObject(file.readText())
+            val vArr = root.optJSONArray("videos") ?: JSONArray()
+            val aArr = root.optJSONArray("audios") ?: JSONArray()
+
+            val videos = ArrayList<VideoItem>(vArr.length())
+            for (i in 0 until vArr.length()) {
+                val o = vArr.getJSONObject(i)
+                videos.add(
+                    VideoItem(
+                        id = o.optLong("id", -(i + 1L)),
+                        uri = Uri.parse(o.getString("uri")),
+                        title = o.getString("title"),
+                        folderName = o.optString("folder", "Internal Storage"),
+                        relativePath = o.optString("relPath", "Internal Storage"),
+                        durationMs = o.optLong("dur", 0L),
+                        sizeBytes = o.optLong("size", 0L),
+                        dateAddedSec = o.optLong("date", 0L),
+                        width = o.optInt("w", 0),
+                        height = o.optInt("h", 0)
+                    )
+                )
+            }
+
+            val audios = ArrayList<AudioItem>(aArr.length())
+            for (i in 0 until aArr.length()) {
+                val o = aArr.getJSONObject(i)
+                audios.add(
+                    AudioItem(
+                        id = o.optLong("id", -(i + 1L)),
+                        uri = Uri.parse(o.getString("uri")),
+                        title = o.getString("title"),
+                        artist = o.optString("artist", "Unknown Artist"),
+                        album = o.optString("album", "Music"),
+                        folderName = o.optString("folder", "Music"),
+                        durationMs = o.optLong("dur", 0L)
+                    )
+                )
+            }
+            Pair(videos, audios)
+        }.getOrNull()
+    }
+
+    suspend fun saveCachedLibrary(context: Context, videos: List<VideoItem>, audios: List<AudioItem>) = withContext(Dispatchers.IO) {
+        runCatching {
+            val vArr = JSONArray()
+            videos.forEach { v ->
+                vArr.put(
+                    JSONObject().apply {
+                        put("id", v.id)
+                        put("uri", v.uri.toString())
+                        put("title", v.title)
+                        put("folder", v.folderName)
+                        put("relPath", v.relativePath)
+                        put("dur", v.durationMs)
+                        put("size", v.sizeBytes)
+                        put("date", v.dateAddedSec)
+                        put("w", v.width)
+                        put("h", v.height)
+                    }
+                )
+            }
+            val aArr = JSONArray()
+            audios.forEach { a ->
+                aArr.put(
+                    JSONObject().apply {
+                        put("id", a.id)
+                        put("uri", a.uri.toString())
+                        put("title", a.title)
+                        put("artist", a.artist)
+                        put("album", a.album)
+                        put("folder", a.folderName)
+                        put("dur", a.durationMs)
+                    }
+                )
+            }
+            val root = JSONObject().apply {
+                put("videos", vArr)
+                put("audios", aArr)
+            }
+            File(context.cacheDir, CACHE_FILE_NAME).writeText(root.toString())
+        }
+    }
+
+    /**
+     * Ultra-fast MediaStore-only video scan (~50ms) used on cold launch before
+     * the deep full-storage filesystem scan runs silently in the background.
+     */
+    suspend fun loadVideosFast(context: Context): List<VideoItem> = withContext(Dispatchers.IO) {
+        val list = mutableListOf<VideoItem>()
+        val projection = buildList {
+            add(MediaStore.Video.Media._ID)
+            add(MediaStore.Video.Media.DISPLAY_NAME)
+            add(MediaStore.Video.Media.BUCKET_DISPLAY_NAME)
+            add(MediaStore.Video.Media.DURATION)
+            add(MediaStore.Video.Media.SIZE)
+            add(MediaStore.Video.Media.DATE_ADDED)
+            add(MediaStore.Video.Media.WIDTH)
+            add(MediaStore.Video.Media.HEIGHT)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                add(MediaStore.Video.Media.RELATIVE_PATH)
+            }
+        }.toTypedArray()
+
+        try {
+            context.contentResolver.query(
+                MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
+                projection,
+                null,
+                null,
+                "${MediaStore.Video.Media.DATE_ADDED} DESC"
+            )?.use { cursor ->
+                val idCol = cursor.getColumnIndexOrThrow(MediaStore.Video.Media._ID)
+                val nameCol = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.DISPLAY_NAME)
+                val folderCol = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.BUCKET_DISPLAY_NAME)
+                val durCol = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.DURATION)
+                val sizeCol = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.SIZE)
+                val dateCol = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.DATE_ADDED)
+                val widthCol = cursor.getColumnIndex(MediaStore.Video.Media.WIDTH)
+                val heightCol = cursor.getColumnIndex(MediaStore.Video.Media.HEIGHT)
+                val relPathCol = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    cursor.getColumnIndex(MediaStore.Video.Media.RELATIVE_PATH)
+                } else -1
+
+                while (cursor.moveToNext()) {
+                    val id = cursor.getLong(idCol)
+                    val uri = ContentUris.withAppendedId(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, id)
+                    val folder = cursor.getString(folderCol) ?: "Internal Storage"
+                    val relPath = if (relPathCol >= 0) {
+                        cursor.getString(relPathCol)?.trimEnd('/') ?: folder
+                    } else folder
+                    list.add(
+                        VideoItem(
+                            id = id,
+                            uri = uri,
+                            title = cursor.getString(nameCol) ?: "Unknown Video",
+                            folderName = folder,
+                            relativePath = relPath.ifBlank { folder },
+                            durationMs = cursor.getLong(durCol).coerceAtLeast(0L),
+                            sizeBytes = cursor.getLong(sizeCol).coerceAtLeast(0L),
+                            dateAddedSec = cursor.getLong(dateCol),
+                            width = if (widthCol >= 0) cursor.getInt(widthCol) else 0,
+                            height = if (heightCol >= 0) cursor.getInt(heightCol) else 0
+                        )
+                    )
+                }
+            }
+        } catch (_: SecurityException) {
+            // Permission not granted yet
+        }
+        list
     }
 }

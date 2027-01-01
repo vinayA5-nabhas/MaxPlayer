@@ -167,4 +167,51 @@ object LanguageCatalog {
         val normalized = normalizeMediaLangCode(raw)
         return if (mediaLanguages.any { it.code == normalized }) normalized else NO_PREFERENCE_CODE
     }
+
+    private val ISO_639_2_ALIASES: Map<String, List<String>> = mapOf(
+        "en" to listOf("en", "eng"),
+        "de" to listOf("de", "deu", "ger"),
+        "es" to listOf("es", "spa"),
+        "fr" to listOf("fr", "fra", "fre"),
+        "id" to listOf("id", "ind", "in"),
+        "pt" to listOf("pt", "por"),
+        "ru" to listOf("ru", "rus"),
+        "ar" to listOf("ar", "ara"),
+        "cs" to listOf("cs", "ces", "cze"),
+        "it" to listOf("it", "ita"),
+        "ja" to listOf("ja", "jpn"),
+        "ko" to listOf("ko", "kor"),
+        "pl" to listOf("pl", "pol"),
+        "zh" to listOf("zh", "zho", "chi"),
+        "el" to listOf("el", "ell", "gre"),
+        "fa" to listOf("fa", "fas", "per"),
+        "hi" to listOf("hi", "hin"),
+        "hu" to listOf("hu", "hun"),
+        "nl" to listOf("nl", "nld", "dut"),
+        "th" to listOf("th", "tha"),
+        "tr" to listOf("tr", "tur"),
+        "uk" to listOf("uk", "ukr"),
+        "sv" to listOf("sv", "swe"),
+        "ms" to listOf("ms", "msa", "may"),
+        "vi" to listOf("vi", "vie"),
+        "da" to listOf("da", "dan"),
+        "ro" to listOf("ro", "ron", "rum"),
+        "sk" to listOf("sk", "slk", "slo"),
+        "fi" to listOf("fi", "fin"),
+        "fil" to listOf("fil", "tl", "tgl"),
+        "bn" to listOf("bn", "ben"),
+        "kn" to listOf("kn", "kan"),
+        "mr" to listOf("mr", "mar"),
+        "ml" to listOf("ml", "mal"),
+        "ta" to listOf("ta", "tam"),
+        "te" to listOf("te", "tel"),
+        "pa" to listOf("pa", "pan"),
+        "ur" to listOf("ur", "urd")
+    )
+
+    fun expandMediaLanguageCodes(code: String): Array<String> {
+        val norm = normalizeMediaLangCode(code)
+        if (norm.isEmpty()) return emptyArray()
+        return (ISO_639_2_ALIASES[norm] ?: listOf(norm)).toTypedArray()
+    }
 }

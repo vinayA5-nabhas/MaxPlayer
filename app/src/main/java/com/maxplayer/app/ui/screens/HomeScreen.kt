@@ -77,6 +77,7 @@ fun HomeScreen(
     settings: AppSettings,
     hasPermission: Boolean,
     isRefreshing: Boolean,
+    isBackgroundScanning: Boolean,
     playingAudio: AudioItem?,
     isAudioPlaying: Boolean,
     musicAudioSessionId: Int,
@@ -471,7 +472,18 @@ fun HomeScreen(
                     .fillMaxSize()
                     .padding(padding)
             ) {
-                when (selectedTab) {
+                Column(modifier = Modifier.fillMaxSize()) {
+                    if (isBackgroundScanning && !isRefreshing) {
+                        LinearProgressIndicator(
+                            color = MaxGreen,
+                            trackColor = MaxGreen.copy(alpha = 0.16f),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(2.dp)
+                        )
+                    }
+                    Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                        when (selectedTab) {
                     0 -> VideoTab(
                         modifier = Modifier.fillMaxSize(),
                         libraryVideos = libraryVideos,
@@ -526,6 +538,8 @@ fun HomeScreen(
                         onOpenVideo = onOpenVideo,
                         onOpenAudio = onOpenAudio
                     )
+                        }
+                    }
                 }
             }
         }

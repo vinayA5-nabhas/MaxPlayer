@@ -339,14 +339,15 @@ fun PlayerScreen(
             .build().apply {
                 val trackParams = trackSelectionParameters.buildUpon()
                     .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, !settings.subtitlesEnabled && externalSubtitleUri == null)
+                    .setSelectUndeterminedTextLanguage(true)
                     .apply {
-                        val audioLang = settings.effectiveAudioLang()
-                        if (audioLang.isNotBlank()) {
-                            setPreferredAudioLanguage(audioLang)
+                        val audioCodes = LanguageCatalog.expandMediaLanguageCodes(settings.effectiveAudioLang())
+                        if (audioCodes.isNotEmpty()) {
+                            setPreferredAudioLanguages(*audioCodes)
                         }
-                        val subLang = settings.effectiveSubtitleLang()
-                        if (subLang.isNotBlank() && externalSubtitleUri == null) {
-                            setPreferredTextLanguage(subLang)
+                        val subCodes = LanguageCatalog.expandMediaLanguageCodes(settings.effectiveSubtitleLang())
+                        if (subCodes.isNotEmpty() && externalSubtitleUri == null) {
+                            setPreferredTextLanguages(*subCodes)
                         }
                     }
                     .build()
@@ -368,6 +369,18 @@ fun PlayerScreen(
         val listener = object : Player.Listener {
             override fun onCues(cueGroup: CueGroup) {
                 currentCues = cueGroup.cues
+            }
+
+            override fun onTracksChanged(tracks: Tracks) {
+                val audioGroups = tracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }
+                if (audioGroups.isNotEmpty() && audioGroups.none { it.isSelected }) {
+                    val fallbackGroup = audioGroups.firstOrNull { it.isSupported } ?: audioGroups.first()
+                    exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
+                        .buildUpon()
+                        .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, false)
+                        .setOverrideForType(TrackSelectionOverride(fallbackGroup.mediaTrackGroup, 0))
+                        .build()
+                }
             }
 
             override fun onIsPlayingChanged(playing: Boolean) {
