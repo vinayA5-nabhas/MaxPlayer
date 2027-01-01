@@ -7,17 +7,30 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.platform.LocalContext
 import com.maxplayer.app.BuildConfig
 import com.maxplayer.app.data.*
 import com.maxplayer.app.ui.theme.MaxGreen
+
+private enum class LanguageDialogTarget {
+    GENERAL,
+    AUDIO,
+    SUBTITLE
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -31,9 +44,14 @@ fun SettingsScreen(
 ) {
     val context = LocalContext.current
     var activeSection by remember { mutableStateOf("ROOT") }
+    var activeLangDialog by remember { mutableStateOf<LanguageDialogTarget?>(null) }
 
     BackHandler {
-        if (activeSection == "ROOT") onBack() else activeSection = "ROOT"
+        when {
+            activeLangDialog != null -> activeLangDialog = null
+            activeSection == "ROOT" -> onBack()
+            else -> activeSection = "ROOT"
+        }
     }
 
     Scaffold(
@@ -90,7 +108,7 @@ fun SettingsScreen(
                 item {
                     ListItem(
                         headlineContent = { Text("General") },
-                        supportingContent = { Text("Show history, Feedback, GitHub, Version") },
+                        supportingContent = { Text("Language, Show history, Feedback, Version") },
                         leadingContent = { Icon(Icons.Default.PhoneAndroid, null) },
                         modifier = Modifier.clickable { activeSection = "GENERAL" }
                     )
@@ -122,12 +140,14 @@ fun SettingsScreen(
             }
 
             "GENERAL" -> LazyColumn(modifier = Modifier.padding(padding)) {
+                item { SectionHeader("General") }
                 item {
                     ListItem(
-                        headlineContent = { Text("All files access") },
-                        supportingContent = { Text("Manage full storage permission in Android Settings") },
-                        leadingContent = { Icon(Icons.Default.FolderOpen, null, tint = MaxGreen) },
-                        modifier = Modifier.clickable { onOpenAllFilesSettings() }
+                        headlineContent = { Text("Language") },
+                        supportingContent = {
+                            Text(LanguageCatalog.getAppLanguageDisplayLabel(settings.appLanguage))
+                        },
+                        modifier = Modifier.clickable { activeLangDialog = LanguageDialogTarget.GENERAL }
                     )
                 }
                 item {
@@ -136,6 +156,14 @@ fun SettingsScreen(
                         subtitle = "Show Recent videos folder and watch progress bars",
                         checked = settings.showHistory,
                         onCheckedChange = { onUpdateSettings(settings.copy(showHistory = it)) }
+                    )
+                }
+                item {
+                    ListItem(
+                        headlineContent = { Text("All files access") },
+                        supportingContent = { Text("Manage full storage permission in Android Settings") },
+                        leadingContent = { Icon(Icons.Default.FolderOpen, null, tint = MaxGreen) },
+                        modifier = Modifier.clickable { onOpenAllFilesSettings() }
                     )
                 }
                 item { SectionHeader("About") }
@@ -333,16 +361,13 @@ fun SettingsScreen(
                     )
                 }
                 item {
-                    val langs = listOf("te" to "తెలుగు (Telugu)", "en" to "English", "hi" to "हिन्दी (Hindi)", "ta" to "தமிழ் (Tamil)", "" to "Auto")
-                    val currentLabel = langs.firstOrNull { it.first == settings.preferredAudioLang }?.second ?: "Auto"
+                    val effectiveAudio = settings.effectiveAudioLang()
                     ListItem(
                         headlineContent = { Text("Preferred audio language") },
-                        supportingContent = { Text(currentLabel) },
-                        modifier = Modifier.clickable {
-                            val idx = langs.indexOfFirst { it.first == settings.preferredAudioLang }
-                            val next = langs[(idx + 1) % langs.size].first
-                            onUpdateSettings(settings.copy(preferredAudioLang = next))
-                        }
+                        supportingContent = {
+                            Text(LanguageCatalog.getMediaLanguageDisplayLabel(effectiveAudio))
+                        },
+                        modifier = Modifier.clickable { activeLangDialog = LanguageDialogTarget.AUDIO }
                     )
                 }
             }
@@ -418,16 +443,13 @@ fun SettingsScreen(
                     )
                 }
                 item {
-                    val langs = listOf("en" to "English", "te" to "తెలుగు (Telugu)", "hi" to "हिन्दी (Hindi)", "ta" to "தமிழ் (Tamil)", "" to "Auto")
-                    val currentLabel = langs.firstOrNull { it.first == settings.preferredSubtitleLang }?.second ?: "Auto"
+                    val effectiveSub = settings.effectiveSubtitleLang()
                     ListItem(
                         headlineContent = { Text("Preferred subtitle language") },
-                        supportingContent = { Text(currentLabel) },
-                        modifier = Modifier.clickable {
-                            val idx = langs.indexOfFirst { it.first == settings.preferredSubtitleLang }
-                            val next = langs[(idx + 1) % langs.size].first
-                            onUpdateSettings(settings.copy(preferredSubtitleLang = next))
-                        }
+                        supportingContent = {
+                            Text(LanguageCatalog.getMediaLanguageDisplayLabel(effectiveSub))
+                        },
+                        modifier = Modifier.clickable { activeLangDialog = LanguageDialogTarget.SUBTITLE }
                     )
                 }
             }
@@ -459,6 +481,139 @@ fun SettingsScreen(
                                 )
                             }
                         )
+                    }
+                }
+            }
+        }
+    }
+
+    // Full-height scrollable Radio Language Picker Dialogs matching reference screenshots
+    when (activeLangDialog) {
+        LanguageDialogTarget.GENERAL -> {
+            LanguagePickerDialog(
+                title = "Select Language",
+                options = remember { LanguageCatalog.getAppLanguageOptions() },
+                selectedCode = settings.appLanguage,
+                onSelect = { chosenCode ->
+                    onUpdateSettings(settings.copy(appLanguage = chosenCode))
+                    activeLangDialog = null
+                },
+                onDismiss = { activeLangDialog = null }
+            )
+        }
+
+        LanguageDialogTarget.AUDIO -> {
+            LanguagePickerDialog(
+                title = "Preferred audio language",
+                options = LanguageCatalog.mediaLanguages,
+                selectedCode = settings.effectiveAudioLang(),
+                onSelect = { chosenCode ->
+                    onUpdateSettings(
+                        settings.copy(
+                            preferredAudioLang = chosenCode,
+                            audioLangCustomized = true
+                        )
+                    )
+                    activeLangDialog = null
+                },
+                onDismiss = { activeLangDialog = null }
+            )
+        }
+
+        LanguageDialogTarget.SUBTITLE -> {
+            LanguagePickerDialog(
+                title = "Preferred subtitle language",
+                options = LanguageCatalog.mediaLanguages,
+                selectedCode = settings.effectiveSubtitleLang(),
+                onSelect = { chosenCode ->
+                    onUpdateSettings(
+                        settings.copy(
+                            preferredSubtitleLang = chosenCode,
+                            subtitleLangCustomized = true
+                        )
+                    )
+                    activeLangDialog = null
+                },
+                onDismiss = { activeLangDialog = null }
+            )
+        }
+
+        null -> Unit
+    }
+}
+
+@Composable
+private fun LanguagePickerDialog(
+    title: String,
+    options: List<LanguageOption>,
+    selectedCode: String,
+    onSelect: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val selectedIndex = remember(options, selectedCode) {
+        options.indexOfFirst { it.code.equals(selectedCode, ignoreCase = true) }.coerceAtLeast(0)
+    }
+    val listState = rememberLazyListState()
+
+    LaunchedEffect(selectedIndex) {
+        if (selectedIndex > 5) {
+            listState.scrollToItem((selectedIndex - 3).coerceAtLeast(0))
+        }
+    }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = MaterialTheme.colorScheme.surface,
+            tonalElevation = 6.dp,
+            modifier = Modifier
+                .fillMaxWidth(0.90f)
+                .fillMaxHeight(0.86f)
+        ) {
+            Column(modifier = Modifier.fillMaxSize()) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    fontSize = 18.sp,
+                    modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 20.dp, bottom = 12.dp)
+                )
+
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f),
+                    contentPadding = PaddingValues(bottom = 12.dp)
+                ) {
+                    items(options, key = { it.code }) { option ->
+                        val isSelected = option.code.equals(selectedCode, ignoreCase = true)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onSelect(option.code) }
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            RadioButton(
+                                selected = isSelected,
+                                onClick = { onSelect(option.code) },
+                                colors = RadioButtonDefaults.colors(
+                                    selectedColor = MaxGreen,
+                                    unselectedColor = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            )
+                            Spacer(Modifier.width(12.dp))
+                            Text(
+                                text = option.label,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                fontSize = 16.sp
+                            )
+                        }
                     }
                 }
             }

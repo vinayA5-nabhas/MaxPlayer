@@ -315,11 +315,13 @@ fun PlayerScreen(
                 val trackParams = trackSelectionParameters.buildUpon()
                     .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, !settings.subtitlesEnabled && externalSubtitleUri == null)
                     .apply {
-                        if (settings.preferredAudioLang.isNotBlank()) {
-                            setPreferredAudioLanguage(settings.preferredAudioLang)
+                        val audioLang = settings.effectiveAudioLang()
+                        if (audioLang.isNotBlank()) {
+                            setPreferredAudioLanguage(audioLang)
                         }
-                        if (settings.preferredSubtitleLang.isNotBlank() && externalSubtitleUri == null) {
-                            setPreferredTextLanguage(settings.preferredSubtitleLang)
+                        val subLang = settings.effectiveSubtitleLang()
+                        if (subLang.isNotBlank() && externalSubtitleUri == null) {
+                            setPreferredTextLanguage(subLang)
                         }
                     }
                     .build()

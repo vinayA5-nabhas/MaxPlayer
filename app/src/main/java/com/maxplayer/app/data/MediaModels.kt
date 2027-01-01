@@ -71,6 +71,7 @@ enum class SubtitleColorPreset(val label: String, val argb: Int) {
 
 data class AppSettings(
     val themeMode: AppThemeMode = AppThemeMode.DARK,
+    val appLanguage: String = LanguageCatalog.AUTO_CODE,
     val showHistory: Boolean = true,
     val showMusicTab: Boolean = true,
     val showStatusBarInPlayback: Boolean = true,
@@ -88,13 +89,15 @@ data class AppSettings(
     val rememberRatio: Boolean = true,
     val rememberBrightness: Boolean = true,
     val defaultDecoder: DecoderMode = DecoderMode.AUTO,
-    val preferredAudioLang: String = "te",
+    val preferredAudioLang: String = "",
+    val audioLangCustomized: Boolean = false,
     val subtitlesEnabled: Boolean = true,
     val rememberSubtitleStyle: Boolean = true,
     val subtitleTextSizeSp: Float = 18f,
     val subtitleColor: SubtitleColorPreset = SubtitleColorPreset.WHITE,
     val subtitleBgOpaque: Boolean = true,
-    val preferredSubtitleLang: String = "en",
+    val preferredSubtitleLang: String = "",
+    val subtitleLangCustomized: Boolean = false,
     val savedSpeed: Float = 1.0f,
     val savedResizeMode: Int = 0,
     val savedBrightness: Float = -1f,
@@ -102,7 +105,31 @@ data class AppSettings(
     val excludedFolders: Set<String> = emptySet(),
     val privateUris: Set<String> = emptySet(),
     val privacyPinHash: String = ""
-)
+) {
+    /**
+     * Returns the remembered audio language if user customized it;
+     * otherwise defaults automatically to the General language.
+     */
+    fun effectiveAudioLang(): String {
+        return if (audioLangCustomized) {
+            LanguageCatalog.normalizeMediaLangCode(preferredAudioLang)
+        } else {
+            LanguageCatalog.resolveGeneralToMediaCode(appLanguage)
+        }
+    }
+
+    /**
+     * Returns the remembered subtitle language if user customized it;
+     * otherwise defaults automatically to the General language.
+     */
+    fun effectiveSubtitleLang(): String {
+        return if (subtitleLangCustomized) {
+            LanguageCatalog.normalizeMediaLangCode(preferredSubtitleLang)
+        } else {
+            LanguageCatalog.resolveGeneralToMediaCode(appLanguage)
+        }
+    }
+}
 
 enum class VideoViewMode {
     FOLDERS,

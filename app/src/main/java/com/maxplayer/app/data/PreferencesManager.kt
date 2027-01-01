@@ -39,6 +39,7 @@ class PreferencesManager(context: Context) {
 
         return AppSettings(
             themeMode = theme,
+            appLanguage = prefs.getString("app_language", LanguageCatalog.AUTO_CODE) ?: LanguageCatalog.AUTO_CODE,
             showHistory = prefs.getBoolean("show_history", true),
             showMusicTab = prefs.getBoolean("show_music_tab", true),
             showStatusBarInPlayback = prefs.getBoolean("show_status_bar", true),
@@ -56,13 +57,15 @@ class PreferencesManager(context: Context) {
             rememberRatio = prefs.getBoolean("remember_ratio", true),
             rememberBrightness = prefs.getBoolean("remember_brightness", true),
             defaultDecoder = decoder,
-            preferredAudioLang = prefs.getString("preferred_audio_lang", "te") ?: "te",
+            preferredAudioLang = prefs.getString("preferred_audio_lang", "") ?: "",
+            audioLangCustomized = prefs.getBoolean("audio_lang_customized", false),
             subtitlesEnabled = prefs.getBoolean("subtitles_enabled", true),
             rememberSubtitleStyle = prefs.getBoolean("remember_subtitle_style", true),
             subtitleTextSizeSp = prefs.getFloat("subtitle_text_size", 18f),
             subtitleColor = subColor,
             subtitleBgOpaque = prefs.getBoolean("subtitle_bg_opaque", true),
-            preferredSubtitleLang = prefs.getString("preferred_subtitle_lang", "en") ?: "en",
+            preferredSubtitleLang = prefs.getString("preferred_subtitle_lang", "") ?: "",
+            subtitleLangCustomized = prefs.getBoolean("subtitle_lang_customized", false),
             savedSpeed = prefs.getFloat("saved_speed", 1.0f),
             savedResizeMode = prefs.getInt("saved_resize_mode", 0),
             savedBrightness = prefs.getFloat("saved_brightness", -1f),
@@ -76,6 +79,7 @@ class PreferencesManager(context: Context) {
     fun saveSettings(settings: AppSettings) {
         prefs.edit()
             .putString("theme_mode", settings.themeMode.name)
+            .putString("app_language", settings.appLanguage)
             .putBoolean("show_history", settings.showHistory)
             .putBoolean("show_music_tab", settings.showMusicTab)
             .putBoolean("show_status_bar", settings.showStatusBarInPlayback)
@@ -94,12 +98,14 @@ class PreferencesManager(context: Context) {
             .putBoolean("remember_brightness", settings.rememberBrightness)
             .putString("default_decoder", settings.defaultDecoder.name)
             .putString("preferred_audio_lang", settings.preferredAudioLang)
+            .putBoolean("audio_lang_customized", settings.audioLangCustomized)
             .putBoolean("subtitles_enabled", settings.subtitlesEnabled)
             .putBoolean("remember_subtitle_style", settings.rememberSubtitleStyle)
             .putFloat("subtitle_text_size", settings.subtitleTextSizeSp)
             .putString("subtitle_color", settings.subtitleColor.name)
             .putBoolean("subtitle_bg_opaque", settings.subtitleBgOpaque)
             .putString("preferred_subtitle_lang", settings.preferredSubtitleLang)
+            .putBoolean("subtitle_lang_customized", settings.subtitleLangCustomized)
             .putFloat("saved_speed", settings.savedSpeed)
             .putInt("saved_resize_mode", settings.savedResizeMode)
             .putFloat("saved_brightness", settings.savedBrightness)
