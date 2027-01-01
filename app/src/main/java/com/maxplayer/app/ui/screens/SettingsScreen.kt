@@ -25,6 +25,7 @@ fun SettingsScreen(
     allFolders: List<String>,
     onUpdateSettings: (AppSettings) -> Unit,
     onRescanMedia: () -> Unit,
+    onOpenAllFilesSettings: () -> Unit,
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
@@ -116,6 +117,14 @@ fun SettingsScreen(
             }
 
             "GENERAL" -> LazyColumn(modifier = Modifier.padding(padding)) {
+                item {
+                    ListItem(
+                        headlineContent = { Text("All files access") },
+                        supportingContent = { Text("Manage full storage permission in Android Settings") },
+                        leadingContent = { Icon(Icons.Default.FolderOpen, null, tint = MaxGreen) },
+                        modifier = Modifier.clickable { onOpenAllFilesSettings() }
+                    )
+                }
                 item {
                     SwitchSettingItem(
                         title = "Show history",

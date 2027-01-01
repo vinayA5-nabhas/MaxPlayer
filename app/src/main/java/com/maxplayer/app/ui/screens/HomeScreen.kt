@@ -367,12 +367,22 @@ fun HomeScreen(
                 contentAlignment = Alignment.Center
             ) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Icon(Icons.Default.PermMedia, null, tint = MaxGreen, modifier = Modifier.size(64.dp))
+                    Icon(Icons.Default.FolderOpen, null, tint = MaxGreen, modifier = Modifier.size(64.dp))
                     Spacer(Modifier.height(12.dp))
-                    Text("Allow media access so Max Player can scan your local videos and music.")
-                    Spacer(Modifier.height(16.dp))
+                    Text(
+                        "All Files Access Required",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        "Allow \"All files access\" in Settings so Max Player can scan every folder, MKV file, subtitle, and SD card on your device.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(Modifier.height(20.dp))
                     Button(onClick = onRequestPermission) {
-                        Text("Grant Media Permission")
+                        Text("Allow All Files Access")
                     }
                 }
             }
@@ -741,7 +751,7 @@ private fun VideoTab(
                     }
                 } else {
                     LazyColumn(modifier = Modifier.fillMaxSize()) {
-                        items(list, key = { it.id }) { video ->
+                        items(list, key = { it.uri.toString() }) { video ->
                             val uriStr = video.uri.toString()
                             val isSelected = uriStr in selectedUris
                             val watchedMs = if (showHistory) positions[uriStr] ?: 0L else 0L
@@ -915,7 +925,7 @@ private fun MusicTab(
         } else {
             when (subTab) {
                 0 -> LazyColumn(Modifier.fillMaxSize()) {
-                    items(audios, key = { it.id }) { track ->
+                    items(audios, key = { it.uri.toString() }) { track ->
                         ListItem(
                             headlineContent = { Text(track.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                             supportingContent = { Text("${track.artist} • ${MediaRepository.formatDuration(track.durationMs)}") },
@@ -998,7 +1008,7 @@ private fun PlaylistTab(
             }
         } else {
             LazyColumn(modifier.fillMaxSize()) {
-                items(playlistVideos, key = { "v_${it.id}" }) { video ->
+                items(playlistVideos, key = { "v_${it.uri}" }) { video ->
                     ListItem(
                         headlineContent = { Text(video.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                         supportingContent = { Text("Video • ${MediaRepository.formatDuration(video.durationMs)}") },
@@ -1006,7 +1016,7 @@ private fun PlaylistTab(
                         modifier = Modifier.clickable { onOpenVideo(video, playlistVideos) }
                     )
                 }
-                items(playlistAudios, key = { "a_${it.id}" }) { track ->
+                items(playlistAudios, key = { "a_${it.uri}" }) { track ->
                     ListItem(
                         headlineContent = { Text(track.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                         supportingContent = { Text("Music • ${track.artist}") },

@@ -2,11 +2,14 @@ package com.maxplayer.app
 
 import android.Manifest
 import android.app.PictureInPictureParams
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Environment
+import android.provider.Settings
 import android.util.Rational
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -15,6 +18,9 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.OptIn
 import androidx.compose.runtime.*
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
@@ -51,6 +57,34 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun hasStorageAccess(): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            Environment.isExternalStorageManager()
+        } else {
+            ContextCompat.checkSelfPermission(
+                this,
+                Manifest.permission.READ_EXTERNAL_STORAGE
+            ) == PackageManager.PERMISSION_GRANTED
+        }
+    }
+
+    private fun openAllFilesAccessSettings() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val appSpecificIntent = Intent(
+                Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                Uri.parse("package:$packageName")
+            )
+            runCatching {
+                startActivity(appSpecificIntent)
+            }.onFailure {
+                // Fallback for OEMs that don't handle the package-scoped intent
+                runCatching {
+                    startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
+                }
+            }
+        }
+    }
+
     @OptIn(UnstableApi::class)
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -68,22 +102,9 @@ class MainActivity : ComponentActivity() {
 
             MaxPlayerTheme(themeMode = settings.themeMode) {
                 val scope = rememberCoroutineScope()
-                val permissions = remember {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                        arrayOf(Manifest.permission.READ_MEDIA_VIDEO, Manifest.permission.READ_MEDIA_AUDIO)
-                    } else {
-                        arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
-                    }
-                }
+                val lifecycleOwner = LocalLifecycleOwner.current
 
-                var hasPermission by remember {
-                    mutableStateOf(
-                        permissions.all {
-                            ContextCompat.checkSelfPermission(this, it) == PackageManager.PERMISSION_GRANTED
-                        }
-                    )
-                }
-
+                var hasPermission by remember { mutableStateOf(hasStorageAccess()) }
                 var videos by remember { mutableStateOf<List<VideoItem>>(emptyList()) }
                 var audios by remember { mutableStateOf<List<AudioItem>>(emptyList()) }
 
@@ -118,11 +139,34 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
-                val permissionLauncher = rememberLauncherForActivityResult(
-                    ActivityResultContracts.RequestMultiplePermissions()
-                ) { result ->
-                    hasPermission = result.values.any { it }
-                    if (hasPermission) scanMedia()
+                val legacyPermissionLauncher = rememberLauncherForActivityResult(
+                    ActivityResultContracts.RequestPermission()
+                ) { granted ->
+                    hasPermission = granted
+                    if (granted) scanMedia()
+                }
+
+                fun requestStorageAccess() {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                        openAllFilesAccessSettings()
+                    } else {
+                        legacyPermissionLauncher.launch(Manifest.permission.READ_EXTERNAL_STORAGE)
+                    }
+                }
+
+                // Automatically re-check All Files Access and scan immediately when returning from Settings
+                DisposableEffect(lifecycleOwner) {
+                    val observer = LifecycleEventObserver { _, event ->
+                        if (event == Lifecycle.Event.ON_RESUME) {
+                            val grantedNow = hasStorageAccess()
+                            hasPermission = grantedNow
+                            if (grantedNow) {
+                                scanMedia()
+                            }
+                        }
+                    }
+                    lifecycleOwner.lifecycle.addObserver(observer)
+                    onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
                 }
 
                 LaunchedEffect(hasPermission) {
@@ -167,6 +211,7 @@ class MainActivity : ComponentActivity() {
                                 prefsManager.saveSettings(updated)
                             },
                             onRescanMedia = { scanMedia() },
+                            onOpenAllFilesSettings = { openAllFilesAccessSettings() },
                             onBack = { showSettings = false }
                         )
                     }
@@ -193,12 +238,12 @@ class MainActivity : ComponentActivity() {
                                 musicPlayer.stop()
                                 playingAudio = null
                             },
-                            onRequestPermission = { permissionLauncher.launch(permissions) },
+                            onRequestPermission = { requestStorageAccess() },
                             onRefresh = { scanMedia() },
                             onOpenVideo = { video, list ->
                                 musicPlayer.pause()
                                 val queuePairs = list.map { Pair(it.uri, it.title) }
-                                val idx = list.indexOfFirst { it.id == video.id }.coerceAtLeast(0)
+                                val idx = list.indexOfFirst { it.uri == video.uri }.coerceAtLeast(0)
                                 activeQueue = Pair(queuePairs, idx)
                             },
                             onOpenAudio = { track ->

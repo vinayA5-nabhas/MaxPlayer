@@ -2,16 +2,130 @@ package com.maxplayer.app.data
 
 import android.content.ContentUris
 import android.content.Context
+import android.media.MediaMetadataRetriever
+import android.net.Uri
 import android.os.Build
+import android.os.Environment
+import android.os.storage.StorageManager
 import android.provider.MediaStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.io.File
 import java.util.Locale
 
 object MediaRepository {
 
+    private val VIDEO_EXTENSIONS = setOf(
+        "mp4", "mkv", "avi", "mov", "wmv", "flv", "webm", "m4v",
+        "3gp", "3g2", "ts", "m2ts", "mts", "vob", "ogv", "mpg",
+        "mpeg", "rmvb", "asf", "f4v", "divx", "m2v"
+    )
+
+    private val AUDIO_EXTENSIONS = setOf(
+        "mp3", "flac", "wav", "m4a", "aac", "ogg", "opus", "wma",
+        "amr", "alac", "aiff", "mid", "midi", "mka"
+    )
+
+    private val SKIPPED_DIR_NAMES = setOf(
+        ".thumbnails", ".trash", ".trashed", ".cache", "cache",
+        ".android_secure", "lost+found"
+    )
+
+    fun hasAllFilesPermission(): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            Environment.isExternalStorageManager()
+        } else {
+            true
+        }
+    }
+
+    private fun getStorageRoots(context: Context): List<File> {
+        val roots = linkedSetOf<File>()
+
+        runCatching {
+            val primary = Environment.getExternalStorageDirectory()
+            if (primary != null && primary.exists() && primary.canRead()) {
+                roots.add(primary)
+            }
+        }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            runCatching {
+                val sm = context.getSystemService(Context.STORAGE_SERVICE) as StorageManager
+                sm.storageVolumes.forEach { vol ->
+                    val dir = vol.directory
+                    if (dir != null && dir.exists() && dir.canRead()) {
+                        roots.add(dir)
+                    }
+                }
+            }
+        }
+
+        // Also check secondary storage mounts from getExternalFilesDirs
+        runCatching {
+            context.getExternalFilesDirs(null).forEach { appDir ->
+                val path = appDir?.absolutePath ?: return@forEach
+                val idx = path.indexOf("/Android/data")
+                if (idx > 0) {
+                    val volRoot = File(path.substring(0, idx))
+                    if (volRoot.exists() && volRoot.canRead()) {
+                        roots.add(volRoot)
+                    }
+                }
+            }
+        }
+
+        return roots.toList()
+    }
+
+    private fun shouldSkipDirectory(dir: File): Boolean {
+        val nameLower = dir.name.lowercase(Locale.US)
+        if (nameLower in SKIPPED_DIR_NAMES) return true
+        val pathLower = dir.absolutePath.lowercase(Locale.US)
+        // Android blocks direct reads inside /Android/data and /Android/obb even with All Files Access
+        if (pathLower.endsWith("/android/data") || pathLower.endsWith("/android/obb")) return true
+        return false
+    }
+
+    private fun scanFilesByExtension(roots: List<File>, extensions: Set<String>): List<File> {
+        val discovered = mutableListOf<File>()
+        val visited = HashSet<String>()
+        val stack = ArrayDeque<File>()
+
+        roots.forEach { root ->
+            val canonical = runCatching { root.canonicalPath }.getOrDefault(root.absolutePath)
+            if (visited.add(canonical)) {
+                stack.addLast(root)
+            }
+        }
+
+        while (stack.isNotEmpty()) {
+            val current = stack.removeLast()
+            val children = runCatching { current.listFiles() }.getOrNull() ?: continue
+            for (child in children) {
+                if (child.isDirectory) {
+                    if (!shouldSkipDirectory(child)) {
+                        val canonical = runCatching { child.canonicalPath }.getOrDefault(child.absolutePath)
+                        if (visited.add(canonical)) {
+                            stack.addLast(child)
+                        }
+                    }
+                } else if (child.isFile && child.length() > 0L) {
+                    val ext = child.extension.lowercase(Locale.US)
+                    if (ext in extensions) {
+                        discovered.add(child)
+                    }
+                }
+            }
+        }
+        return discovered
+    }
+
     suspend fun loadVideos(context: Context): List<VideoItem> = withContext(Dispatchers.IO) {
-        val list = mutableListOf<VideoItem>()
+        val mediaStoreByPath = LinkedHashMap<String, VideoItem>()
+        val fallbackList = mutableListOf<VideoItem>()
+
+        // 1. Fast pass from MediaStore to reuse indexed duration/resolution metadata
         val projection = buildList {
             add(MediaStore.Video.Media._ID)
             add(MediaStore.Video.Media.DISPLAY_NAME)
@@ -21,12 +135,12 @@ object MediaRepository {
             add(MediaStore.Video.Media.DATE_ADDED)
             add(MediaStore.Video.Media.WIDTH)
             add(MediaStore.Video.Media.HEIGHT)
+            @Suppress("DEPRECATION")
+            add(MediaStore.Video.Media.DATA)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 add(MediaStore.Video.Media.RELATIVE_PATH)
             }
         }.toTypedArray()
-
-        val sortOrder = "${MediaStore.Video.Media.DATE_ADDED} DESC"
 
         try {
             context.contentResolver.query(
@@ -34,7 +148,7 @@ object MediaRepository {
                 projection,
                 null,
                 null,
-                sortOrder
+                "${MediaStore.Video.Media.DATE_ADDED} DESC"
             )?.use { cursor ->
                 val idCol = cursor.getColumnIndexOrThrow(MediaStore.Video.Media._ID)
                 val nameCol = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.DISPLAY_NAME)
@@ -44,6 +158,8 @@ object MediaRepository {
                 val dateCol = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.DATE_ADDED)
                 val widthCol = cursor.getColumnIndex(MediaStore.Video.Media.WIDTH)
                 val heightCol = cursor.getColumnIndex(MediaStore.Video.Media.HEIGHT)
+                @Suppress("DEPRECATION")
+                val dataCol = cursor.getColumnIndex(MediaStore.Video.Media.DATA)
                 val relPathCol = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                     cursor.getColumnIndex(MediaStore.Video.Media.RELATIVE_PATH)
                 } else -1
@@ -55,49 +171,118 @@ object MediaRepository {
                     val relPath = if (relPathCol >= 0) {
                         cursor.getString(relPathCol)?.trimEnd('/') ?: folder
                     } else folder
+                    val rawPath = if (dataCol >= 0) cursor.getString(dataCol) else null
 
-                    list.add(
-                        VideoItem(
-                            id = id,
-                            uri = uri,
-                            title = cursor.getString(nameCol) ?: "Unknown Video",
-                            folderName = folder,
-                            relativePath = relPath.ifBlank { folder },
-                            durationMs = cursor.getLong(durCol).coerceAtLeast(0L),
-                            sizeBytes = cursor.getLong(sizeCol).coerceAtLeast(0L),
-                            dateAddedSec = cursor.getLong(dateCol),
-                            width = if (widthCol >= 0) cursor.getInt(widthCol) else 0,
-                            height = if (heightCol >= 0) cursor.getInt(heightCol) else 0
-                        )
+                    val item = VideoItem(
+                        id = id,
+                        uri = uri,
+                        title = cursor.getString(nameCol) ?: "Unknown Video",
+                        folderName = folder,
+                        relativePath = relPath.ifBlank { folder },
+                        durationMs = cursor.getLong(durCol).coerceAtLeast(0L),
+                        sizeBytes = cursor.getLong(sizeCol).coerceAtLeast(0L),
+                        dateAddedSec = cursor.getLong(dateCol),
+                        width = if (widthCol >= 0) cursor.getInt(widthCol) else 0,
+                        height = if (heightCol >= 0) cursor.getInt(heightCol) else 0
                     )
+
+                    if (!rawPath.isNullOrBlank()) {
+                        val key = runCatching { File(rawPath).canonicalPath }.getOrDefault(rawPath)
+                        mediaStoreByPath[key] = item
+                    } else {
+                        fallbackList.add(item)
+                    }
                 }
             }
         } catch (_: SecurityException) {
-            // Permission not granted yet
+            // Will rely on All Files Access scan below
         }
-        list
+
+        // 2. Deep full-storage filesystem scan (finds MKV, .nomedia folders, Telegram/Downloads, SD/OTG)
+        val merged = LinkedHashMap<String, VideoItem>()
+        val roots = getStorageRoots(context)
+        val primaryRootPath = runCatching { Environment.getExternalStorageDirectory().absolutePath }.getOrDefault("")
+        var nextFsId = -1L
+        var probedCount = 0
+
+        if (roots.isNotEmpty()) {
+            val diskFiles = scanFilesByExtension(roots, VIDEO_EXTENSIONS)
+            for (file in diskFiles) {
+                val canonical = runCatching { file.canonicalPath }.getOrDefault(file.absolutePath)
+                val existing = mediaStoreByPath[canonical]
+                if (existing != null) {
+                    merged[canonical] = existing
+                } else {
+                    val parent = file.parentFile
+                    val folderName = parent?.name?.ifBlank { "Internal Storage" } ?: "Internal Storage"
+                    val relPath = parent?.absolutePath
+                        ?.removePrefix(primaryRootPath)
+                        ?.trimStart('/')
+                        ?.ifBlank { "Internal Storage" }
+                        ?: folderName
+
+                    var durationMs = 0L
+                    var width = 0
+                    var height = 0
+                    // Extract duration & resolution for unindexed files (capped to keep initial scan fast)
+                    if (probedCount < 120) {
+                        probedCount++
+                        val retriever = MediaMetadataRetriever()
+                        runCatching {
+                            retriever.setDataSource(file.absolutePath)
+                            durationMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+                            width = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull() ?: 0
+                            height = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull() ?: 0
+                        }
+                        runCatching { retriever.release() }
+                    }
+
+                    merged[canonical] = VideoItem(
+                        id = nextFsId--,
+                        uri = Uri.fromFile(file),
+                        title = file.name,
+                        folderName = folderName,
+                        relativePath = relPath,
+                        durationMs = durationMs.coerceAtLeast(0L),
+                        sizeBytes = file.length().coerceAtLeast(0L),
+                        dateAddedSec = file.lastModified() / 1000L,
+                        width = width,
+                        height = height
+                    )
+                }
+            }
+        }
+
+        // Include any MediaStore entries not visited on disk
+        mediaStoreByPath.forEach { (k, v) ->
+            if (k !in merged) merged[k] = v
+        }
+
+        (merged.values + fallbackList).sortedByDescending { it.dateAddedSec }
     }
 
     suspend fun loadAudio(context: Context): List<AudioItem> = withContext(Dispatchers.IO) {
-        val list = mutableListOf<AudioItem>()
+        val mediaStoreByPath = LinkedHashMap<String, AudioItem>()
+        val fallbackList = mutableListOf<AudioItem>()
+
         val projection = arrayOf(
             MediaStore.Audio.Media._ID,
             MediaStore.Audio.Media.TITLE,
             MediaStore.Audio.Media.ARTIST,
             MediaStore.Audio.Media.ALBUM,
             MediaStore.Audio.Media.BUCKET_DISPLAY_NAME,
-            MediaStore.Audio.Media.DURATION
+            MediaStore.Audio.Media.DURATION,
+            @Suppress("DEPRECATION")
+            MediaStore.Audio.Media.DATA
         )
-        val selection = "${MediaStore.Audio.Media.IS_MUSIC} != 0"
-        val sortOrder = "${MediaStore.Audio.Media.TITLE} ASC"
 
         try {
             context.contentResolver.query(
                 MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
                 projection,
-                selection,
+                "${MediaStore.Audio.Media.IS_MUSIC} != 0",
                 null,
-                sortOrder
+                "${MediaStore.Audio.Media.TITLE} ASC"
             )?.use { cursor ->
                 val idCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media._ID)
                 val titleCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.TITLE)
@@ -105,27 +290,64 @@ object MediaRepository {
                 val albumCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.ALBUM)
                 val folderCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.BUCKET_DISPLAY_NAME)
                 val durCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.DURATION)
+                @Suppress("DEPRECATION")
+                val dataCol = cursor.getColumnIndex(MediaStore.Audio.Media.DATA)
 
                 while (cursor.moveToNext()) {
                     val id = cursor.getLong(idCol)
                     val uri = ContentUris.withAppendedId(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, id)
-                    list.add(
-                        AudioItem(
-                            id = id,
-                            uri = uri,
-                            title = cursor.getString(titleCol) ?: "Unknown Track",
-                            artist = cursor.getString(artistCol) ?: "Unknown Artist",
-                            album = cursor.getString(albumCol) ?: "Unknown Album",
-                            folderName = cursor.getString(folderCol) ?: "Music",
-                            durationMs = cursor.getLong(durCol).coerceAtLeast(0L)
-                        )
+                    val rawPath = if (dataCol >= 0) cursor.getString(dataCol) else null
+                    val item = AudioItem(
+                        id = id,
+                        uri = uri,
+                        title = cursor.getString(titleCol) ?: "Unknown Track",
+                        artist = cursor.getString(artistCol) ?: "Unknown Artist",
+                        album = cursor.getString(albumCol) ?: "Unknown Album",
+                        folderName = cursor.getString(folderCol) ?: "Music",
+                        durationMs = cursor.getLong(durCol).coerceAtLeast(0L)
                     )
+                    if (!rawPath.isNullOrBlank()) {
+                        val key = runCatching { File(rawPath).canonicalPath }.getOrDefault(rawPath)
+                        mediaStoreByPath[key] = item
+                    } else {
+                        fallbackList.add(item)
+                    }
                 }
             }
         } catch (_: SecurityException) {
-            // Permission not granted yet
+            // Rely on All Files Access scan below
         }
-        list
+
+        val merged = LinkedHashMap<String, AudioItem>()
+        val roots = getStorageRoots(context)
+        var nextFsId = -1L
+
+        if (roots.isNotEmpty()) {
+            val diskFiles = scanFilesByExtension(roots, AUDIO_EXTENSIONS)
+            for (file in diskFiles) {
+                val canonical = runCatching { file.canonicalPath }.getOrDefault(file.absolutePath)
+                val existing = mediaStoreByPath[canonical]
+                if (existing != null) {
+                    merged[canonical] = existing
+                } else {
+                    merged[canonical] = AudioItem(
+                        id = nextFsId--,
+                        uri = Uri.fromFile(file),
+                        title = file.nameWithoutExtension.ifBlank { file.name },
+                        artist = "Unknown Artist",
+                        album = file.parentFile?.name ?: "Music",
+                        folderName = file.parentFile?.name ?: "Music",
+                        durationMs = 0L
+                    )
+                }
+            }
+        }
+
+        mediaStoreByPath.forEach { (k, v) ->
+            if (k !in merged) merged[k] = v
+        }
+
+        (merged.values + fallbackList).sortedBy { it.title.lowercase(Locale.US) }
     }
 
     fun formatDuration(ms: Long): String {
