@@ -32,6 +32,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -67,6 +68,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
@@ -95,6 +97,7 @@ import androidx.media3.ui.PlayerView
 import androidx.media3.ui.SubtitleView
 import com.maxplayer.app.data.*
 import com.maxplayer.app.MainActivity
+import com.maxplayer.app.R
 import com.maxplayer.app.player.AudioEffectController
 import com.maxplayer.app.player.SyncRenderersFactory
 import com.maxplayer.app.ui.theme.MaxGreen
@@ -1133,7 +1136,11 @@ fun PlayerScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Icon(Icons.Default.PlayCircleOutline, null, tint = MaxGreen, modifier = Modifier.size(18.dp))
+                        Image(
+                            painter = painterResource(id = R.drawable.ic_max_logo),
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
                         Text(msg, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Medium)
                     }
                 }

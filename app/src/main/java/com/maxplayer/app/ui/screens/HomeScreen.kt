@@ -42,7 +42,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
-import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -128,7 +127,9 @@ fun HomeScreen(
     var showPinDialog by remember { mutableStateOf(false) }
     var showSearch by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
-    var sortMode by remember { mutableStateOf(SortMode.DATE_DESC) }
+    var sortByField by remember { mutableStateOf("NAME") } // NAME, SIZE, DATE, DURATION
+    var sortAscending by remember { mutableStateOf(true) }
+    var showSortDialog by remember { mutableStateOf(false) }
     var showOverflowMenu by remember { mutableStateOf(false) }
     var musicSubTab by remember { mutableIntStateOf(0) }
 
@@ -142,17 +143,17 @@ fun HomeScreen(
     var playlistPickerUris by remember { mutableStateOf<List<String>?>(null) }
 
     // Partition videos cleanly: Library vs Privacy Vault
-    val libraryVideos = remember(videos, settings.excludedFolders, settings.privateUris, sortMode) {
+    val libraryVideos = remember(videos, settings.excludedFolders, settings.privateUris, sortByField, sortAscending) {
         val base = videos.filter {
             it.folderName !in settings.excludedFolders &&
                 it.uri.toString() !in settings.privateUris
         }
 
-        when (sortMode) {
-            SortMode.DATE_DESC -> base.sortedByDescending { it.dateAddedSec }
-            SortMode.NAME_ASC -> base.sortedBy { it.title.lowercase() }
-            SortMode.SIZE_DESC -> base.sortedByDescending { it.sizeBytes }
-            SortMode.DURATION_DESC -> base.sortedByDescending { it.durationMs }
+        when (sortByField) {
+            "NAME" -> if (sortAscending) base.sortedBy { it.title.lowercase() } else base.sortedByDescending { it.title.lowercase() }
+            "SIZE" -> if (sortAscending) base.sortedBy { it.sizeBytes } else base.sortedByDescending { it.sizeBytes }
+            "DURATION" -> if (sortAscending) base.sortedBy { it.durationMs } else base.sortedByDescending { it.durationMs }
+            else -> if (sortAscending) base.sortedBy { it.dateAddedSec } else base.sortedByDescending { it.dateAddedSec }
         }
     }
 
@@ -484,18 +485,6 @@ fun HomeScreen(
                                         leadingIcon = { Icon(Icons.Default.Equalizer, null) },
                                         onClick = { showOverflowMenu = false; onOpenEqualizer() }
                                     )
-                                    SortMode.entries.forEach { mode ->
-                                        DropdownMenuItem(
-                                            text = {
-                                                Text(
-                                                    "Sort: ${mode.label}",
-                                                    color = if (sortMode == mode) MaxGreen else MaterialTheme.colorScheme.onSurface
-                                                )
-                                            },
-                                            leadingIcon = { Icon(Icons.AutoMirrored.Filled.Sort, null) },
-                                            onClick = { showOverflowMenu = false; sortMode = mode }
-                                        )
-                                    }
                                     HorizontalDivider()
                                     DropdownMenuItem(
                                         text = { Text("Settings") },
@@ -683,6 +672,9 @@ fun HomeScreen(
                                 setVideoViewMode(mode)
                             }
                         },
+                        sortByField = sortByField,
+                        sortAscending = sortAscending,
+                        onOpenSortDialog = { showSortDialog = true },
                         onOpenDownloader = { showDownloaderDialog = true },
                         onOpenStream = { showStreamDialog = true },
                         onOpenVideo = onOpenVideo,
@@ -992,6 +984,110 @@ fun HomeScreen(
         )
     }
 
+    // Sort By Popup Dialog matching screenshot (Name / Size [+ Date / Duration for videos] + Order + CANCEL / OK)
+    if (showSortDialog) {
+        val isFolderList = isFolderSelectionContext
+        var tempField by remember(showSortDialog) {
+            mutableStateOf(
+                if (isFolderList && sortByField != "NAME" && sortByField != "SIZE") "NAME" else sortByField
+            )
+        }
+        var tempAscending by remember(showSortDialog) { mutableStateOf(sortAscending) }
+
+        val fieldOptions = if (isFolderList) {
+            listOf("NAME" to "Name", "SIZE" to "Size")
+        } else {
+            listOf("NAME" to "Name", "SIZE" to "Size", "DATE" to "Date", "DURATION" to "Duration")
+        }
+
+        val (ascLabel, descLabel) = when (tempField) {
+            "NAME" -> "From A to Z" to "From Z to A"
+            "SIZE" -> "From smallest to largest" to "From largest to smallest"
+            "DURATION" -> "From shortest to longest" to "From longest to shortest"
+            else -> "From oldest to newest" to "From newest to oldest"
+        }
+
+        AlertDialog(
+            onDismissRequest = { showSortDialog = false },
+            title = {
+                Text(
+                    text = "Sort by",
+                    fontSize = 20.sp,
+                    fontWeight = FontWeight.Medium
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    fieldOptions.forEach { (key, label) ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { tempField = key }
+                                .padding(vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            RadioButton(
+                                selected = tempField == key,
+                                onClick = { tempField = key },
+                                colors = RadioButtonDefaults.colors(selectedColor = MaxGreen)
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(text = label, fontSize = 15.sp)
+                        }
+                    }
+
+                    Spacer(Modifier.height(14.dp))
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { tempAscending = true }
+                            .padding(vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        RadioButton(
+                            selected = tempAscending,
+                            onClick = { tempAscending = true },
+                            colors = RadioButtonDefaults.colors(selectedColor = MaxGreen)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(text = ascLabel, fontSize = 15.sp)
+                    }
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { tempAscending = false }
+                            .padding(vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        RadioButton(
+                            selected = !tempAscending,
+                            onClick = { tempAscending = false },
+                            colors = RadioButtonDefaults.colors(selectedColor = MaxGreen)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(text = descLabel, fontSize = 15.sp)
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    sortByField = tempField
+                    sortAscending = tempAscending
+                    showSortDialog = false
+                }) {
+                    Text("OK", color = MaxGreen, fontWeight = FontWeight.SemiBold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showSortDialog = false }) {
+                    Text("CANCEL", color = MaxGreen, fontWeight = FontWeight.SemiBold)
+                }
+            }
+        )
+    }
+
 
 }
 
@@ -1281,13 +1377,33 @@ private fun VideoTab(
     onSelectFolder: (String) -> Unit,
     onSelectDirectory: (String) -> Unit,
     onChangeViewMode: (VideoViewMode) -> Unit,
+    sortByField: String,
+    sortAscending: Boolean,
+    onOpenSortDialog: () -> Unit,
     onOpenDownloader: () -> Unit,
     onOpenStream: () -> Unit,
     onOpenVideo: (VideoItem, List<VideoItem>) -> Unit,
     onAddToPlaylist: (VideoItem) -> Unit,
     onUnhideFromPrivacy: (VideoItem) -> Unit
 ) {
-    val groupedByFolder = remember(libraryVideos) { libraryVideos.groupBy { it.folderName } }
+    val groupedByFolder = remember(libraryVideos, sortByField, sortAscending) {
+        val grouped = libraryVideos.groupBy { it.folderName }
+        val sortedEntries = when (sortByField) {
+            "SIZE" -> if (sortAscending) {
+                grouped.entries.sortedBy { e -> e.value.sumOf { it.sizeBytes } }
+            } else {
+                grouped.entries.sortedByDescending { e -> e.value.sumOf { it.sizeBytes } }
+            }
+            else -> if (sortAscending) {
+                grouped.entries.sortedBy { it.key.lowercase() }
+            } else {
+                grouped.entries.sortedByDescending { it.key.lowercase() }
+            }
+        }
+        linkedMapOf<String, List<VideoItem>>().apply {
+            sortedEntries.forEach { put(it.key, it.value) }
+        }
+    }
     val groupedByDir = remember(libraryVideos) { libraryVideos.groupBy { it.relativePath } }
     val recentVideos = remember(libraryVideos) { libraryVideos.sortedByDescending { it.dateAddedSec }.take(15) }
 
@@ -1360,6 +1476,18 @@ private fun VideoTab(
                                     checked = allVideosSelected,
                                     onClick = { onToggleSelectAllVideos(allVisibleUris) }
                                 )
+                            } else {
+                                IconButton(
+                                    onClick = onOpenSortDialog,
+                                    modifier = Modifier.size(32.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.SwapVert,
+                                        contentDescription = "Sort",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
                             }
                         }
                     }
@@ -1526,6 +1654,18 @@ private fun VideoTab(
                                 checked = allFoldersSelected,
                                 onClick = { onToggleSelectAllFolders(allFolderNames) }
                             )
+                        } else {
+                            IconButton(
+                                onClick = onOpenSortDialog,
+                                modifier = Modifier.size(32.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.SwapVert,
+                                    contentDescription = "Sort",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
                         }
                     }
                 }
