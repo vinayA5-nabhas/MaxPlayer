@@ -18,6 +18,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
@@ -66,6 +67,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.media3.common.Player
 import com.maxplayer.app.data.*
 import com.maxplayer.app.ui.theme.MaxGreen
 import java.io.File
@@ -92,14 +94,25 @@ fun HomeScreen(
     isBackgroundScanning: Boolean,
     playingAudio: AudioItem?,
     isAudioPlaying: Boolean,
+    audioPositionMs: Long,
+    audioDurationMs: Long,
+    audioShuffleEnabled: Boolean,
+    audioRepeatMode: Int,
     onHashPin: (String) -> String,
     onUpdateSettings: (AppSettings) -> Unit,
     onToggleAudioPlayPause: () -> Unit,
+    onAudioNext: () -> Unit,
+    onAudioPrevious: () -> Unit,
+    onAudioSeekTo: (Long) -> Unit,
+    onToggleAudioShuffle: () -> Unit,
+    onCycleAudioRepeat: () -> Unit,
     onCloseAudioPlayer: () -> Unit,
+    onOpenEqualizer: () -> Unit,
     onRequestPermission: () -> Unit,
+    onRequestAllFilesAccess: () -> Unit,
     onRefresh: () -> Unit,
     onOpenVideo: (VideoItem, List<VideoItem>) -> Unit,
-    onOpenAudio: (AudioItem) -> Unit,
+    onOpenAudio: (AudioItem, List<AudioItem>) -> Unit,
     onOpenNetworkStream: (String) -> Unit,
     openPrivacyRequest: Boolean = false,
     onPrivacyRequestHandled: () -> Unit = {},
@@ -109,7 +122,9 @@ fun HomeScreen(
     onAddItemsToPlaylist: (String, Collection<String>) -> Unit,
     onDeletePlaylist: (String) -> Unit,
     onDeleteVideos: (List<VideoItem>) -> Unit,
+    onDeleteAudios: (List<AudioItem>) -> Unit,
     onRenameVideo: (VideoItem, String) -> Unit,
+    onRenameAudio: (AudioItem, String) -> Unit,
     onCopyVideos: (List<VideoItem>, File) -> Unit,
     onMoveVideos: (List<VideoItem>, File) -> Unit,
     onExitApp: () -> Unit
@@ -148,6 +163,8 @@ fun HomeScreen(
     val sortAscending = settings.sortAscending
     var showSortDialog by remember { mutableStateOf(false) }
     var musicSubTab by remember { mutableIntStateOf(0) }
+    var selectedMusicGroup by remember { mutableStateOf<Pair<Int, String>?>(null) } // (subTab 1..3, groupName)
+    var showAudioPlayerSheet by remember { mutableStateOf(false) }
 
     val visibleTabs = remember(settings.showMusicTab) {
         if (settings.showMusicTab) listOf(0, 1, 2) else listOf(0, 2)
@@ -166,14 +183,19 @@ fun HomeScreen(
         }
     }
 
-    // Multi-select state (supports both Folder selection & Video selection)
+    // Multi-select state (supports Video Folders, Videos, Music Groups & Songs)
     var selectionMode by remember { mutableStateOf(false) }
     var selectedUris by remember { mutableStateOf<Set<String>>(emptySet()) }
     var selectedFolders by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var selectedAudioUris by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var selectedMusicGroups by remember { mutableStateOf<Set<String>>(emptySet()) }
     var showSelectionMoreMenu by remember { mutableStateOf(false) }
     var pendingDeleteTargets by remember { mutableStateOf<Pair<List<VideoItem>, Int>?>(null) } // videos, selectedFolderCount (0 = video mode)
+    var pendingDeleteAudios by remember { mutableStateOf<Pair<List<AudioItem>, Int>?>(null) } // audios, selectedGroupCount
     var propertiesVideos by remember { mutableStateOf<List<VideoItem>?>(null) }
+    var propertiesAudios by remember { mutableStateOf<List<AudioItem>?>(null) }
     var renameTargetVideo by remember { mutableStateOf<VideoItem?>(null) }
+    var renameTargetAudio by remember { mutableStateOf<AudioItem?>(null) }
     var folderActionTargets by remember { mutableStateOf<Pair<List<VideoItem>, Boolean>?>(null) } // videos, isMove
     var playlistPickerUris by remember { mutableStateOf<List<String>?>(null) }
 
@@ -203,6 +225,9 @@ fun HomeScreen(
         selectedDirectory == null &&
         videoViewMode == VideoViewMode.FOLDERS
 
+    val isMusicSelectionContext = selectedTab == 1
+    val isMusicGroupSelectionContext = selectedTab == 1 && musicSubTab != 0 && selectedMusicGroup == null
+
     // Resolve currently selected VideoItems whether user selected folders or individual videos
     fun resolveSelectedVideos(): List<VideoItem> {
         return if (isFolderSelectionContext) {
@@ -210,6 +235,22 @@ fun HomeScreen(
         } else {
             val source = if (videoViewMode == VideoViewMode.PRIVACY) privateVideos else libraryVideos
             source.filter { it.uri.toString() in selectedUris }
+        }
+    }
+
+    // Resolve currently selected AudioItems whether user selected songs or music groups (folders/albums/artists)
+    fun resolveSelectedAudios(): List<AudioItem> {
+        return if (isMusicGroupSelectionContext) {
+            audios.filter { a ->
+                val groupKey = when (musicSubTab) {
+                    1 -> a.folderName
+                    2 -> a.album
+                    else -> a.artist
+                }
+                groupKey in selectedMusicGroups
+            }
+        } else {
+            audios.filter { it.uri.toString() in selectedAudioUris }
         }
     }
 
@@ -227,12 +268,74 @@ fun HomeScreen(
         }
         activeList.map { it.uri.toString() }
     }
-    val selectionCount = if (isFolderSelectionContext) selectedFolders.size else selectedUris.size
-    val totalSelectableCount = if (isFolderSelectionContext) visibleSelectableFolders.size else visibleSelectableVideoUris.size
-    val isAllSelected = totalSelectableCount > 0 && if (isFolderSelectionContext) {
-        visibleSelectableFolders.all { it in selectedFolders }
-    } else {
-        visibleSelectableVideoUris.all { it in selectedUris }
+    val visibleSelectableMusicGroups = remember(audios, musicSubTab) {
+        when (musicSubTab) {
+            1 -> audios.map { it.folderName }.distinct()
+            2 -> audios.map { it.album }.distinct()
+            3 -> audios.map { it.artist }.distinct()
+            else -> emptyList()
+        }
+    }
+    val visibleSelectableAudioUris = remember(audios, selectedMusicGroup) {
+        val grp = selectedMusicGroup
+        val list = if (grp == null) {
+            audios
+        } else {
+            audios.filter { a ->
+                when (grp.first) {
+                    1 -> a.folderName == grp.second
+                    2 -> a.album == grp.second
+                    else -> a.artist == grp.second
+                }
+            }
+        }
+        list.map { it.uri.toString() }
+    }
+
+    val selectionCount = when {
+        isMusicGroupSelectionContext -> selectedMusicGroups.size
+        isMusicSelectionContext -> selectedAudioUris.size
+        isFolderSelectionContext -> selectedFolders.size
+        else -> selectedUris.size
+    }
+    val totalSelectableCount = when {
+        isMusicGroupSelectionContext -> visibleSelectableMusicGroups.size
+        isMusicSelectionContext -> visibleSelectableAudioUris.size
+        isFolderSelectionContext -> visibleSelectableFolders.size
+        else -> visibleSelectableVideoUris.size
+    }
+    val isAllSelected = totalSelectableCount > 0 && when {
+        isMusicGroupSelectionContext -> visibleSelectableMusicGroups.all { it in selectedMusicGroups }
+        isMusicSelectionContext -> visibleSelectableAudioUris.all { it in selectedAudioUris }
+        isFolderSelectionContext -> visibleSelectableFolders.all { it in selectedFolders }
+        else -> visibleSelectableVideoUris.all { it in selectedUris }
+    }
+
+    fun shareAudios(targets: List<AudioItem>) {
+        if (targets.isEmpty()) return
+        val shareUris = MediaRepository.resolveShareableAudioUris(context, targets)
+        if (shareUris.isEmpty()) {
+            Toast.makeText(context, "Unable to share selected audio file(s)", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val intent = if (shareUris.size == 1) {
+            Intent(Intent.ACTION_SEND).apply {
+                type = "audio/*"
+                putExtra(Intent.EXTRA_STREAM, shareUris.first())
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+        } else {
+            Intent(Intent.ACTION_SEND_MULTIPLE).apply {
+                type = "audio/*"
+                putParcelableArrayListExtra(Intent.EXTRA_STREAM, shareUris)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+        }
+        runCatching {
+            context.startActivity(Intent.createChooser(intent, "Share audio"))
+        }.onFailure {
+            Toast.makeText(context, "No app available to share", Toast.LENGTH_SHORT).show()
+        }
     }
 
     fun shareVideos(targets: List<VideoItem>) {
@@ -268,11 +371,13 @@ fun HomeScreen(
         selectionMode = false
         selectedUris = emptySet()
         selectedFolders = emptySet()
+        selectedAudioUris = emptySet()
+        selectedMusicGroups = emptySet()
         showSelectionMoreMenu = false
     }
 
-    // Clear selection automatically if the user changes view mode or folder
-    LaunchedEffect(selectedTab, videoViewMode, selectedFolder, selectedDirectory) {
+    // Clear selection automatically if the user changes view mode, folder, or music subtab
+    LaunchedEffect(selectedTab, videoViewMode, selectedFolder, selectedDirectory, musicSubTab, selectedMusicGroup) {
         exitSelection()
     }
 
@@ -297,10 +402,12 @@ fun HomeScreen(
     // Go back through inner screens first; only quit the app on double-press Back at the root Video screen.
     BackHandler(enabled = !showSearch) {
         when {
+            showAudioPlayerSheet -> showAudioPlayerSheet = false
             selectionMode -> exitSelection()
             selectedTab == 0 && selectedFolder != null -> setSelectedFolder(null)
             selectedTab == 0 && selectedDirectory != null -> setSelectedDirectory(null)
             selectedTab == 0 && isSubVideoMode -> setVideoViewMode(homeDefaultViewMode)
+            selectedTab == 1 && selectedMusicGroup != null -> selectedMusicGroup = null
             selectedTab == 2 && selectedPlaylistId != null -> setSelectedPlaylistId(null)
             selectedTab != 0 -> setSelectedTab(0)
             else -> {
@@ -339,7 +446,7 @@ fun HomeScreen(
             onOpenAudio = { audio ->
                 showSearch = false
                 searchQuery = ""
-                onOpenAudio(audio)
+                onOpenAudio(audio, audios)
             },
             onSelectPlaylist = { plId ->
                 showSearch = false
@@ -387,6 +494,7 @@ fun HomeScreen(
                                 selectedTab == 0 && videoViewMode == VideoViewMode.DIRECTORIES -> "Directories"
                                 selectedTab == 0 && videoViewMode == VideoViewMode.PRIVACY -> "Privacy Vault"
                                 selectedTab == 0 -> "Max Player"
+                                selectedTab == 1 && selectedMusicGroup != null -> selectedMusicGroup!!.second
                                 selectedTab == 1 -> "Music"
                                 selectedPlaylistId != null -> playlists.firstOrNull { it.id == selectedPlaylistId }?.name ?: "Playlist"
                                 else -> "Playlist"
@@ -397,6 +505,7 @@ fun HomeScreen(
                     navigationIcon = {
                         val canGoBack = !selectionMode && (
                             (selectedTab == 0 && (selectedFolder != null || selectedDirectory != null || isSubVideoMode)) ||
+                            (selectedTab == 1 && selectedMusicGroup != null) ||
                             (selectedTab == 2 && selectedPlaylistId != null)
                         )
                         if (canGoBack) {
@@ -405,6 +514,7 @@ fun HomeScreen(
                                     selectedTab == 0 && selectedFolder != null -> setSelectedFolder(null)
                                     selectedTab == 0 && selectedDirectory != null -> setSelectedDirectory(null)
                                     selectedTab == 0 && isSubVideoMode -> setVideoViewMode(homeDefaultViewMode)
+                                    selectedTab == 1 && selectedMusicGroup != null -> selectedMusicGroup = null
                                     else -> setSelectedPlaylistId(null)
                                 }
                             }) {
@@ -418,15 +528,26 @@ fun HomeScreen(
                     actions = {
                         if (selectionMode) {
                             val hasSelection = selectionCount > 0
-                            // 1. Single Select-All toggle button at top (styled like screenshot)
+                            // 1. Single Select-All toggle button at top
                             Surface(
                                 onClick = {
-                                    if (isFolderSelectionContext) {
-                                        selectedFolders = if (isAllSelected) emptySet() else visibleSelectableFolders.toSet()
-                                        if (selectedFolders.isEmpty()) selectionMode = false
-                                    } else {
-                                        selectedUris = if (isAllSelected) emptySet() else visibleSelectableVideoUris.toSet()
-                                        if (selectedUris.isEmpty()) selectionMode = false
+                                    when {
+                                        isMusicGroupSelectionContext -> {
+                                            selectedMusicGroups = if (isAllSelected) emptySet() else visibleSelectableMusicGroups.toSet()
+                                            if (selectedMusicGroups.isEmpty()) selectionMode = false
+                                        }
+                                        isMusicSelectionContext -> {
+                                            selectedAudioUris = if (isAllSelected) emptySet() else visibleSelectableAudioUris.toSet()
+                                            if (selectedAudioUris.isEmpty()) selectionMode = false
+                                        }
+                                        isFolderSelectionContext -> {
+                                            selectedFolders = if (isAllSelected) emptySet() else visibleSelectableFolders.toSet()
+                                            if (selectedFolders.isEmpty()) selectionMode = false
+                                        }
+                                        else -> {
+                                            selectedUris = if (isAllSelected) emptySet() else visibleSelectableVideoUris.toSet()
+                                            if (selectedUris.isEmpty()) selectionMode = false
+                                        }
                                     }
                                 },
                                 color = if (isAllSelected) MaxGreen.copy(alpha = 0.24f) else MaterialTheme.colorScheme.surfaceVariant,
@@ -446,36 +567,45 @@ fun HomeScreen(
                                 }
                             }
 
-                            // 2. Privacy Lock / Unlock
-                            IconButton(
-                                enabled = hasSelection,
-                                onClick = {
-                                    val targetUris = resolveSelectedVideos().map { it.uri.toString() }.toSet()
-                                    if (targetUris.isNotEmpty()) {
-                                        if (videoViewMode == VideoViewMode.PRIVACY) {
-                                            onUpdateSettings(settings.copy(privateUris = settings.privateUris - targetUris))
-                                            Toast.makeText(context, "Unhidden from Privacy Vault", Toast.LENGTH_SHORT).show()
-                                        } else {
-                                            onUpdateSettings(settings.copy(privateUris = settings.privateUris + targetUris))
-                                            Toast.makeText(context, "Moved ${targetUris.size} video(s) to Privacy Vault", Toast.LENGTH_SHORT).show()
+                            // 2. Privacy Lock / Unlock (for videos)
+                            if (!isMusicSelectionContext) {
+                                IconButton(
+                                    enabled = hasSelection,
+                                    onClick = {
+                                        val targetUris = resolveSelectedVideos().map { it.uri.toString() }.toSet()
+                                        if (targetUris.isNotEmpty()) {
+                                            if (videoViewMode == VideoViewMode.PRIVACY) {
+                                                onUpdateSettings(settings.copy(privateUris = settings.privateUris - targetUris))
+                                                Toast.makeText(context, "Unhidden from Privacy Vault", Toast.LENGTH_SHORT).show()
+                                            } else {
+                                                onUpdateSettings(settings.copy(privateUris = settings.privateUris + targetUris))
+                                                Toast.makeText(context, "Moved ${targetUris.size} video(s) to Privacy Vault", Toast.LENGTH_SHORT).show()
+                                            }
                                         }
+                                        exitSelection()
                                     }
-                                    exitSelection()
+                                ) {
+                                    Icon(
+                                        imageVector = if (videoViewMode == VideoViewMode.PRIVACY) Icons.Default.LockOpen else Icons.Default.Lock,
+                                        contentDescription = "Privacy"
+                                    )
                                 }
-                            ) {
-                                Icon(
-                                    imageVector = if (videoViewMode == VideoViewMode.PRIVACY) Icons.Default.LockOpen else Icons.Default.Lock,
-                                    contentDescription = "Privacy"
-                                )
                             }
 
-                            // 3. Delete (Permanent deletion with confirmation)
+                            // 3. Delete (Permanent deletion with confirmation — supports both Videos & Audio)
                             IconButton(
                                 enabled = hasSelection,
                                 onClick = {
-                                    val targets = resolveSelectedVideos()
-                                    if (targets.isNotEmpty()) {
-                                        pendingDeleteTargets = Pair(targets, if (isFolderSelectionContext) selectedFolders.size else 0)
+                                    if (isMusicSelectionContext) {
+                                        val targets = resolveSelectedAudios()
+                                        if (targets.isNotEmpty()) {
+                                            pendingDeleteAudios = Pair(targets, if (isMusicGroupSelectionContext) selectedMusicGroups.size else 0)
+                                        }
+                                    } else {
+                                        val targets = resolveSelectedVideos()
+                                        if (targets.isNotEmpty()) {
+                                            pendingDeleteTargets = Pair(targets, if (isFolderSelectionContext) selectedFolders.size else 0)
+                                        }
                                     }
                                 }
                             ) {
@@ -485,7 +615,7 @@ fun HomeScreen(
                                 )
                             }
 
-                            // 4. New More Actions icon (replaces 3 vertical dots) with Add to playlist, Rename, Share, Copy, Move, Hide, Info (no Play)
+                            // 4. More Actions icon (replaces 3 vertical dots)
                             Box {
                                 IconButton(
                                     enabled = hasSelection,
@@ -500,87 +630,128 @@ fun HomeScreen(
                                     expanded = showSelectionMoreMenu,
                                     onDismissRequest = { showSelectionMoreMenu = false }
                                 ) {
-                                    DropdownMenuItem(
-                                        text = { Text("Add to playlist") },
-                                        leadingIcon = { Icon(Icons.AutoMirrored.Filled.PlaylistAdd, null) },
-                                        onClick = {
-                                            showSelectionMoreMenu = false
-                                            val uris = resolveSelectedVideos().map { it.uri.toString() }
-                                            if (uris.isNotEmpty()) playlistPickerUris = uris
-                                        }
-                                    )
-                                    if (!isFolderSelectionContext && selectionCount == 1) {
+                                    if (isMusicSelectionContext) {
                                         DropdownMenuItem(
-                                            text = { Text("Rename") },
-                                            leadingIcon = { Icon(Icons.Default.Edit, null) },
+                                            text = { Text("Add to playlist") },
+                                            leadingIcon = { Icon(Icons.AutoMirrored.Filled.PlaylistAdd, null) },
                                             onClick = {
                                                 showSelectionMoreMenu = false
-                                                val single = resolveSelectedVideos().firstOrNull()
-                                                if (single != null) renameTargetVideo = single
+                                                val uris = resolveSelectedAudios().map { it.uri.toString() }
+                                                if (uris.isNotEmpty()) playlistPickerUris = uris
+                                            }
+                                        )
+                                        if (!isMusicGroupSelectionContext && selectionCount == 1) {
+                                            DropdownMenuItem(
+                                                text = { Text("Rename") },
+                                                leadingIcon = { Icon(Icons.Default.Edit, null) },
+                                                onClick = {
+                                                    showSelectionMoreMenu = false
+                                                    val single = resolveSelectedAudios().firstOrNull()
+                                                    if (single != null) renameTargetAudio = single
+                                                }
+                                            )
+                                        }
+                                        DropdownMenuItem(
+                                            text = { Text("Share") },
+                                            leadingIcon = { Icon(Icons.Default.Share, null) },
+                                            onClick = {
+                                                showSelectionMoreMenu = false
+                                                shareAudios(resolveSelectedAudios())
+                                                exitSelection()
+                                            }
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text("Info") },
+                                            leadingIcon = { Icon(Icons.Default.Info, null) },
+                                            onClick = {
+                                                showSelectionMoreMenu = false
+                                                val targets = resolveSelectedAudios()
+                                                if (targets.isNotEmpty()) propertiesAudios = targets
+                                            }
+                                        )
+                                    } else {
+                                        DropdownMenuItem(
+                                            text = { Text("Add to playlist") },
+                                            leadingIcon = { Icon(Icons.AutoMirrored.Filled.PlaylistAdd, null) },
+                                            onClick = {
+                                                showSelectionMoreMenu = false
+                                                val uris = resolveSelectedVideos().map { it.uri.toString() }
+                                                if (uris.isNotEmpty()) playlistPickerUris = uris
+                                            }
+                                        )
+                                        if (!isFolderSelectionContext && selectionCount == 1) {
+                                            DropdownMenuItem(
+                                                text = { Text("Rename") },
+                                                leadingIcon = { Icon(Icons.Default.Edit, null) },
+                                                onClick = {
+                                                    showSelectionMoreMenu = false
+                                                    val single = resolveSelectedVideos().firstOrNull()
+                                                    if (single != null) renameTargetVideo = single
+                                                }
+                                            )
+                                        }
+                                        DropdownMenuItem(
+                                            text = { Text("Share") },
+                                            leadingIcon = { Icon(Icons.Default.Share, null) },
+                                            onClick = {
+                                                showSelectionMoreMenu = false
+                                                shareVideos(resolveSelectedVideos())
+                                                exitSelection()
+                                            }
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text("Copy") },
+                                            leadingIcon = { Icon(Icons.Default.ContentCopy, null) },
+                                            onClick = {
+                                                showSelectionMoreMenu = false
+                                                val targets = resolveSelectedVideos()
+                                                if (targets.isNotEmpty()) folderActionTargets = Pair(targets, false)
+                                            }
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text("Move") },
+                                            leadingIcon = { Icon(Icons.Default.DriveFileMove, null) },
+                                            onClick = {
+                                                showSelectionMoreMenu = false
+                                                val targets = resolveSelectedVideos()
+                                                if (targets.isNotEmpty()) folderActionTargets = Pair(targets, true)
+                                            }
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text("Hide") },
+                                            leadingIcon = { Icon(Icons.Default.VisibilityOff, null) },
+                                            onClick = {
+                                                showSelectionMoreMenu = false
+                                                if (isFolderSelectionContext) {
+                                                    val foldersToHide = selectedFolders
+                                                    onUpdateSettings(settings.copy(excludedFolders = settings.excludedFolders + foldersToHide))
+                                                    Toast.makeText(
+                                                        context,
+                                                        "Hidden ${foldersToHide.size} folder${if (foldersToHide.size == 1) "" else "s"}",
+                                                        Toast.LENGTH_SHORT
+                                                    ).show()
+                                                } else {
+                                                    val urisToHide = resolveSelectedVideos().map { it.uri.toString() }.toSet()
+                                                    onUpdateSettings(settings.copy(hiddenUris = settings.hiddenUris + urisToHide))
+                                                    Toast.makeText(
+                                                        context,
+                                                        "Hidden ${urisToHide.size} video${if (urisToHide.size == 1) "" else "s"} (restore in Settings)",
+                                                        Toast.LENGTH_SHORT
+                                                    ).show()
+                                                }
+                                                exitSelection()
+                                            }
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text("Info") },
+                                            leadingIcon = { Icon(Icons.Default.Info, null) },
+                                            onClick = {
+                                                showSelectionMoreMenu = false
+                                                val targets = resolveSelectedVideos()
+                                                if (targets.isNotEmpty()) propertiesVideos = targets
                                             }
                                         )
                                     }
-                                    DropdownMenuItem(
-                                        text = { Text("Share") },
-                                        leadingIcon = { Icon(Icons.Default.Share, null) },
-                                        onClick = {
-                                            showSelectionMoreMenu = false
-                                            shareVideos(resolveSelectedVideos())
-                                            exitSelection()
-                                        }
-                                    )
-                                    DropdownMenuItem(
-                                        text = { Text("Copy") },
-                                        leadingIcon = { Icon(Icons.Default.ContentCopy, null) },
-                                        onClick = {
-                                            showSelectionMoreMenu = false
-                                            val targets = resolveSelectedVideos()
-                                            if (targets.isNotEmpty()) folderActionTargets = Pair(targets, false)
-                                        }
-                                    )
-                                    DropdownMenuItem(
-                                        text = { Text("Move") },
-                                        leadingIcon = { Icon(Icons.Default.DriveFileMove, null) },
-                                        onClick = {
-                                            showSelectionMoreMenu = false
-                                            val targets = resolveSelectedVideos()
-                                            if (targets.isNotEmpty()) folderActionTargets = Pair(targets, true)
-                                        }
-                                    )
-                                    DropdownMenuItem(
-                                        text = { Text("Hide") },
-                                        leadingIcon = { Icon(Icons.Default.VisibilityOff, null) },
-                                        onClick = {
-                                            showSelectionMoreMenu = false
-                                            if (isFolderSelectionContext) {
-                                                val foldersToHide = selectedFolders
-                                                onUpdateSettings(settings.copy(excludedFolders = settings.excludedFolders + foldersToHide))
-                                                Toast.makeText(
-                                                    context,
-                                                    "Hidden ${foldersToHide.size} folder${if (foldersToHide.size == 1) "" else "s"}",
-                                                    Toast.LENGTH_SHORT
-                                                ).show()
-                                            } else {
-                                                val urisToHide = resolveSelectedVideos().map { it.uri.toString() }.toSet()
-                                                onUpdateSettings(settings.copy(hiddenUris = settings.hiddenUris + urisToHide))
-                                                Toast.makeText(
-                                                    context,
-                                                    "Hidden ${urisToHide.size} video${if (urisToHide.size == 1) "" else "s"} (restore in Settings)",
-                                                    Toast.LENGTH_SHORT
-                                                ).show()
-                                            }
-                                            exitSelection()
-                                        }
-                                    )
-                                    DropdownMenuItem(
-                                        text = { Text("Info") },
-                                        leadingIcon = { Icon(Icons.Default.Info, null) },
-                                        onClick = {
-                                            showSelectionMoreMenu = false
-                                            val targets = resolveSelectedVideos()
-                                            if (targets.isNotEmpty()) propertiesVideos = targets
-                                        }
-                                    )
                                 }
                             }
                         } else {
@@ -610,6 +781,11 @@ fun HomeScreen(
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     playingAudio?.let { track ->
+                        val effectiveAudioDur = if (audioDurationMs > 0L) audioDurationMs else track.durationMs
+                        val audioProg = if (effectiveAudioDur > 0L) {
+                            (audioPositionMs.toFloat() / effectiveAudioDur.toFloat()).coerceIn(0f, 1f)
+                        } else 0f
+
                         Surface(
                             color = MaterialTheme.colorScheme.surfaceVariant,
                             shape = RoundedCornerShape(16.dp),
@@ -617,28 +793,80 @@ fun HomeScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(horizontal = 16.dp, vertical = 4.dp)
+                                .clickable { showAudioPlayerSheet = true }
                         ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 12.dp, vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Icon(Icons.Default.MusicNote, null, tint = MaxGreen)
-                                Spacer(Modifier.width(10.dp))
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(track.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
-                                    Text(track.artist, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(start = 10.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(38.dp)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(MaxGreen.copy(alpha = 0.16f)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(Icons.Default.MusicNote, null, tint = MaxGreen, modifier = Modifier.size(20.dp))
+                                    }
+                                    Spacer(Modifier.width(10.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = track.title,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = FontWeight.Medium
+                                        )
+                                        Text(
+                                            text = track.artist,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = onAudioPrevious,
+                                        modifier = Modifier.size(36.dp)
+                                    ) {
+                                        Icon(Icons.Default.SkipPrevious, contentDescription = "Previous", modifier = Modifier.size(20.dp))
+                                    }
+                                    IconButton(
+                                        onClick = onToggleAudioPlayPause,
+                                        modifier = Modifier.size(38.dp)
+                                    ) {
+                                        Icon(
+                                            if (isAudioPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                                            contentDescription = "Play/Pause",
+                                            tint = MaxGreen,
+                                            modifier = Modifier.size(24.dp)
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = onAudioNext,
+                                        modifier = Modifier.size(36.dp)
+                                    ) {
+                                        Icon(Icons.Default.SkipNext, contentDescription = "Next", modifier = Modifier.size(20.dp))
+                                    }
+                                    IconButton(
+                                        onClick = onCloseAudioPlayer,
+                                        modifier = Modifier.size(34.dp)
+                                    ) {
+                                        Icon(Icons.Default.Close, contentDescription = "Stop", modifier = Modifier.size(18.dp))
+                                    }
                                 }
-                                IconButton(onClick = onToggleAudioPlayPause) {
-                                    Icon(
-                                        if (isAudioPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                                        contentDescription = "Play/Pause",
-                                        tint = MaxGreen
+                                if (effectiveAudioDur > 0L) {
+                                    LinearProgressIndicator(
+                                        progress = { audioProg },
+                                        color = MaxGreen,
+                                        trackColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(2.5.dp)
                                     )
-                                }
-                                IconButton(onClick = onCloseAudioPlayer) {
-                                    Icon(Icons.Default.Close, contentDescription = "Stop")
                                 }
                             }
                         }
@@ -747,19 +975,25 @@ fun HomeScreen(
                         Icon(Icons.Default.FolderOpen, null, tint = MaxGreen, modifier = Modifier.size(64.dp))
                         Spacer(Modifier.height(12.dp))
                         Text(
-                            "All Files Access Required",
+                            "Media & Notification Permissions",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.SemiBold
                         )
                         Spacer(Modifier.height(8.dp))
                         Text(
-                            "Allow \"All files access\" in Settings so Max Player can scan every folder, MKV file, subtitle, and SD card on your device.",
+                            "Allow Photos & videos, Music & audio, and Notifications so Max Player can scan your media library and display playback controls in the notification bar.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Spacer(Modifier.height(20.dp))
                         Button(onClick = onRequestPermission) {
-                            Text("Allow All Files Access")
+                            Text("Allow Media & Notifications")
+                        }
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                            Spacer(Modifier.height(10.dp))
+                            OutlinedButton(onClick = onRequestAllFilesAccess) {
+                                Text("Allow All Files Access (MKV & Folders)")
+                            }
                         }
                     }
                 }
@@ -851,7 +1085,27 @@ fun HomeScreen(
                                 modifier = Modifier.fillMaxSize(),
                                 audios = audios,
                                 subTab = musicSubTab,
-                                onSubTabChange = { musicSubTab = it },
+                                selectedGroup = selectedMusicGroup,
+                                playingAudioUri = playingAudio?.uri?.toString(),
+                                isAudioPlaying = isAudioPlaying,
+                                selectionMode = selectionMode && isMusicSelectionContext,
+                                selectedAudioUris = selectedAudioUris,
+                                selectedMusicGroups = selectedMusicGroups,
+                                onSubTabChange = {
+                                    musicSubTab = it
+                                    selectedMusicGroup = null
+                                },
+                                onSelectGroup = { grp -> selectedMusicGroup = grp },
+                                onToggleSelectAudio = { uriStr ->
+                                    selectionMode = true
+                                    selectedAudioUris = if (uriStr in selectedAudioUris) selectedAudioUris - uriStr else selectedAudioUris + uriStr
+                                    if (selectedAudioUris.isEmpty()) selectionMode = false
+                                },
+                                onToggleSelectMusicGroup = { grpName ->
+                                    selectionMode = true
+                                    selectedMusicGroups = if (grpName in selectedMusicGroups) selectedMusicGroups - grpName else selectedMusicGroups + grpName
+                                    if (selectedMusicGroups.isEmpty()) selectionMode = false
+                                },
                                 onOpenAudio = onOpenAudio,
                                 onAddAudioToPlaylist = { playlistPickerUris = listOf(it.uri.toString()) }
                             )
@@ -1247,6 +1501,292 @@ fun HomeScreen(
                 TextButton(onClick = { folderActionTargets = null }) { Text("Cancel") }
             }
         )
+    }
+
+    // Permanent Audio Delete Confirmation Dialog (strictly deletes ONLY audio files)
+    pendingDeleteAudios?.let { (targets, groupCount) ->
+        val totalBytes = remember(targets) { targets.sumOf { it.sizeBytes } }
+        val sizeStr = if (totalBytes > 0L) " (${MediaRepository.formatSize(totalBytes)})" else ""
+        val titleText = if (groupCount > 0) {
+            "Delete songs in $groupCount item${if (groupCount == 1) "" else "s"}?"
+        } else {
+            "Delete ${targets.size} audio file${if (targets.size == 1) "" else "s"}?"
+        }
+        val bodyText = if (targets.size == 1) {
+            "Permanently delete \"${targets.first().title}\"$sizeStr from device storage? This cannot be undone."
+        } else {
+            "Permanently delete ${targets.size} audio files$sizeStr from device storage? Other non-audio files and folders will NOT be deleted."
+        }
+
+        AlertDialog(
+            onDismissRequest = { pendingDeleteAudios = null },
+            title = { Text(titleText) },
+            text = { Text(bodyText) },
+            confirmButton = {
+                TextButton(onClick = {
+                    pendingDeleteAudios = null
+                    exitSelection()
+                    onDeleteAudios(targets)
+                }) {
+                    Text("Delete", color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.SemiBold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDeleteAudios = null }) { Text("Cancel") }
+            }
+        )
+    }
+
+    // Rename Audio Dialog
+    renameTargetAudio?.let { target ->
+        val initialBase = target.title.substringBeforeLast('.').ifBlank { target.title }
+        var newName by remember(target.uri) { mutableStateOf(initialBase) }
+
+        AlertDialog(
+            onDismissRequest = { renameTargetAudio = null },
+            title = { Text("Rename audio") },
+            text = {
+                OutlinedTextField(
+                    value = newName,
+                    onValueChange = { newName = it },
+                    label = { Text("New file name") },
+                    singleLine = true
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val trimmed = newName.trim()
+                    if (trimmed.isNotEmpty()) {
+                        renameTargetAudio = null
+                        exitSelection()
+                        onRenameAudio(target, trimmed)
+                    }
+                }) { Text("Rename", color = MaxGreen, fontWeight = FontWeight.SemiBold) }
+            },
+            dismissButton = {
+                TextButton(onClick = { renameTargetAudio = null }) { Text("Cancel") }
+            }
+        )
+    }
+
+    // Audio Info / Properties Dialog
+    propertiesAudios?.let { targets ->
+        val totalSize = remember(targets) { targets.sumOf { it.sizeBytes } }
+        val totalDur = remember(targets) { targets.sumOf { it.durationMs } }
+        AlertDialog(
+            onDismissRequest = { propertiesAudios = null },
+            title = { Text("Audio Info") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (targets.size == 1) {
+                        val a = targets.first()
+                        PropertyRow("Title", a.title)
+                        PropertyRow("Artist", a.artist)
+                        PropertyRow("Album", a.album)
+                        PropertyRow("Folder", a.folderName)
+                        if (a.durationMs > 0L) PropertyRow("Duration", MediaRepository.formatDuration(a.durationMs))
+                        if (a.sizeBytes > 0L) PropertyRow("Size", MediaRepository.formatSize(a.sizeBytes))
+                    } else {
+                        PropertyRow("Selected songs", "${targets.size}")
+                        if (totalDur > 0L) PropertyRow("Total duration", MediaRepository.formatDuration(totalDur))
+                        if (totalSize > 0L) PropertyRow("Total size", MediaRepository.formatSize(totalSize))
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { propertiesAudios = null }) { Text("OK", color = MaxGreen) }
+            }
+        )
+    }
+
+    // Full Now Playing Audio Player Popup (opens when tapping Mini Audio Bar)
+    if (showAudioPlayerSheet) {
+        val track = playingAudio
+        if (track == null) {
+            showAudioPlayerSheet = false
+        } else {
+            val effectiveDur = if (audioDurationMs > 0L) audioDurationMs else track.durationMs
+            var scrubbing by remember { mutableStateOf(false) }
+            var scrubPos by remember { mutableLongStateOf(audioPositionMs) }
+            val shownPos = if (scrubbing) scrubPos else audioPositionMs
+
+            Dialog(
+                onDismissRequest = { showAudioPlayerSheet = false },
+                properties = DialogProperties(usePlatformDefaultWidth = false)
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(26.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    tonalElevation = 8.dp,
+                    modifier = Modifier
+                        .fillMaxWidth(0.92f)
+                        .widthIn(max = 440.dp)
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 22.dp, vertical = 20.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = "Now Playing",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            IconButton(onClick = { showAudioPlayerSheet = false }) {
+                                Icon(Icons.Default.KeyboardArrowDown, contentDescription = "Minimize")
+                            }
+                        }
+
+                        Spacer(Modifier.height(12.dp))
+
+                        // Music Artwork Card
+                        Box(
+                            modifier = Modifier
+                                .size(170.dp)
+                                .clip(RoundedCornerShape(24.dp))
+                                .background(MaxGreen.copy(alpha = 0.14f))
+                                .border(1.dp, MaxGreen.copy(alpha = 0.35f), RoundedCornerShape(24.dp)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.MusicNote,
+                                contentDescription = null,
+                                tint = MaxGreen,
+                                modifier = Modifier.size(72.dp)
+                            )
+                        }
+
+                        Spacer(Modifier.height(18.dp))
+
+                        Text(
+                            text = track.title,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = "${track.artist} • ${track.album}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+
+                        Spacer(Modifier.height(16.dp))
+
+                        // Seekbar
+                        Slider(
+                            value = if (effectiveDur > 0L) (shownPos.toFloat() / effectiveDur.toFloat()).coerceIn(0f, 1f) else 0f,
+                            onValueChange = { frac ->
+                                scrubbing = true
+                                scrubPos = (frac * effectiveDur).toLong()
+                            },
+                            onValueChangeFinished = {
+                                onAudioSeekTo(scrubPos)
+                                scrubbing = false
+                            },
+                            colors = SliderDefaults.colors(
+                                thumbColor = MaxGreen,
+                                activeTrackColor = MaxGreen
+                            ),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = MediaRepository.formatDuration(shownPos),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                text = MediaRepository.formatDuration(effectiveDur),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+
+                        Spacer(Modifier.height(12.dp))
+
+                        // Transport controls: Shuffle, Previous, Play/Pause, Next, Repeat
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceEvenly
+                        ) {
+                            IconButton(onClick = onToggleAudioShuffle) {
+                                Icon(
+                                    imageVector = Icons.Default.Shuffle,
+                                    contentDescription = "Shuffle",
+                                    tint = if (audioShuffleEnabled) MaxGreen else MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            IconButton(onClick = onAudioPrevious) {
+                                Icon(Icons.Default.SkipPrevious, contentDescription = "Previous", modifier = Modifier.size(30.dp))
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .size(58.dp)
+                                    .clip(CircleShape)
+                                    .background(MaxGreen)
+                                    .clickable(onClick = onToggleAudioPlayPause),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = if (isAudioPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                                    contentDescription = "Play/Pause",
+                                    tint = Color.Black,
+                                    modifier = Modifier.size(32.dp)
+                                )
+                            }
+                            IconButton(onClick = onAudioNext) {
+                                Icon(Icons.Default.SkipNext, contentDescription = "Next", modifier = Modifier.size(30.dp))
+                            }
+                            IconButton(onClick = onCycleAudioRepeat) {
+                                Icon(
+                                    imageVector = if (audioRepeatMode == Player.REPEAT_MODE_ONE) Icons.Default.RepeatOne else Icons.Default.Repeat,
+                                    contentDescription = "Repeat",
+                                    tint = if (audioRepeatMode != Player.REPEAT_MODE_OFF) MaxGreen else MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+
+                        Spacer(Modifier.height(12.dp))
+
+                        // Quick bottom utilities: Equalizer & Add to Playlist
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceEvenly
+                        ) {
+                            TextButton(onClick = {
+                                showAudioPlayerSheet = false
+                                onOpenEqualizer()
+                            }) {
+                                Icon(Icons.Default.Equalizer, null, tint = MaxGreen, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Equalizer", color = MaxGreen)
+                            }
+                            TextButton(onClick = {
+                                playlistPickerUris = listOf(track.uri.toString())
+                            }) {
+                                Icon(Icons.AutoMirrored.Filled.PlaylistAdd, null, tint = MaxGreen, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Playlist", color = MaxGreen)
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     // Quick Settings & Sort Centered Popup Dialog (responsive to every screen height, width & font scale)
@@ -2124,78 +2664,217 @@ private fun VideoTab(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun MusicTab(
     modifier: Modifier,
     audios: List<AudioItem>,
     subTab: Int,
+    selectedGroup: Pair<Int, String>?,
+    playingAudioUri: String?,
+    isAudioPlaying: Boolean,
+    selectionMode: Boolean,
+    selectedAudioUris: Set<String>,
+    selectedMusicGroups: Set<String>,
     onSubTabChange: (Int) -> Unit,
-    onOpenAudio: (AudioItem) -> Unit,
+    onSelectGroup: (Pair<Int, String>) -> Unit,
+    onToggleSelectAudio: (String) -> Unit,
+    onToggleSelectMusicGroup: (String) -> Unit,
+    onOpenAudio: (AudioItem, List<AudioItem>) -> Unit,
     onAddAudioToPlaylist: (AudioItem) -> Unit
 ) {
     val tabs = listOf("SONGS", "FOLDERS", "ALBUMS", "ARTISTS")
     Column(modifier = modifier.fillMaxSize()) {
-        TabRow(selectedTabIndex = subTab) {
-            tabs.forEachIndexed { idx, title ->
-                Tab(selected = subTab == idx, onClick = { onSubTabChange(idx) }, text = { Text(title, maxLines = 1) })
+        if (selectedGroup == null) {
+            TabRow(selectedTabIndex = subTab) {
+                tabs.forEachIndexed { idx, title ->
+                    Tab(selected = subTab == idx, onClick = { onSubTabChange(idx) }, text = { Text(title, maxLines = 1) })
+                }
             }
         }
+
         if (audios.isEmpty()) {
             Box(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), contentAlignment = Alignment.Center) {
                 Text("No song found.", color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-        } else {
-            when (subTab) {
-                0 -> LazyColumn(Modifier.fillMaxSize()) {
-                    items(audios, key = { it.uri.toString() }) { track ->
-                        ListItem(
-                            headlineContent = { Text(track.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                            supportingContent = { Text("${track.artist} • ${MediaRepository.formatDuration(track.durationMs)}") },
-                            leadingContent = { Icon(Icons.Default.MusicNote, null, tint = MaxGreen) },
-                            trailingContent = {
+        } else if (selectedGroup != null || subTab == 0) {
+            val activeSongs = remember(audios, selectedGroup) {
+                if (selectedGroup == null) {
+                    audios
+                } else {
+                    audios.filter { a ->
+                        when (selectedGroup.first) {
+                            1 -> a.folderName == selectedGroup.second
+                            2 -> a.album == selectedGroup.second
+                            else -> a.artist == selectedGroup.second
+                        }
+                    }
+                }
+            }
+            val totalSize = remember(activeSongs) { activeSongs.sumOf { it.sizeBytes } }
+
+            if (activeSongs.isEmpty()) {
+                Box(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), contentAlignment = Alignment.Center) {
+                    Text("No songs in this list.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            } else {
+                LazyColumn(Modifier.fillMaxSize()) {
+                    item {
+                        val sizePart = if (totalSize > 0L) "   ${MediaRepository.formatSize(totalSize)}" else ""
+                        Text(
+                            text = "${activeSongs.size} SONGS$sizePart",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
+                        )
+                    }
+                    items(activeSongs, key = { it.uri.toString() }) { track ->
+                        val uriStr = track.uri.toString()
+                        val isSelected = uriStr in selectedAudioUris
+                        val isNowPlaying = uriStr == playingAudioUri
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 8.dp, vertical = 3.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(
+                                    when {
+                                        isSelected -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f)
+                                        isNowPlaying -> MaxGreen.copy(alpha = 0.10f)
+                                        else -> Color.Transparent
+                                    }
+                                )
+                                .then(
+                                    if (isSelected) Modifier.border(1.dp, MaxGreen.copy(alpha = 0.50f), RoundedCornerShape(14.dp))
+                                    else Modifier
+                                )
+                                .combinedClickable(
+                                    onClick = {
+                                        if (selectionMode) onToggleSelectAudio(uriStr)
+                                        else onOpenAudio(track, activeSongs)
+                                    },
+                                    onLongClick = { onToggleSelectAudio(uriStr) }
+                                )
+                                .padding(horizontal = 10.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(if (isNowPlaying) MaxGreen.copy(alpha = 0.22f) else MaterialTheme.colorScheme.surfaceVariant),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = if (isNowPlaying && isAudioPlaying) Icons.Default.GraphicEq else Icons.Default.MusicNote,
+                                    contentDescription = null,
+                                    tint = MaxGreen,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+                            Spacer(Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = track.title,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = if (isNowPlaying) FontWeight.SemiBold else FontWeight.Medium,
+                                    color = if (isNowPlaying) MaxGreen else MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                val durPart = if (track.durationMs > 0L) " • ${MediaRepository.formatDuration(track.durationMs)}" else ""
+                                Text(
+                                    text = "${track.artist}$durPart",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            if (!selectionMode) {
                                 IconButton(onClick = { onAddAudioToPlaylist(track) }) {
                                     Icon(Icons.AutoMirrored.Filled.PlaylistAdd, contentDescription = "Add to playlist")
                                 }
-                            },
-                            modifier = Modifier.clickable { onOpenAudio(track) }
+                            }
+                        }
+                    }
+                }
+            }
+        } else {
+            val grouped = remember(audios, subTab) {
+                when (subTab) {
+                    1 -> audios.groupBy { it.folderName }
+                    2 -> audios.groupBy { it.album }
+                    else -> audios.groupBy { it.artist }
+                }.toSortedMap(String.CASE_INSENSITIVE_ORDER)
+            }
+            val groupIcon = when (subTab) {
+                1 -> Icons.Default.Folder
+                2 -> Icons.Default.Album
+                else -> Icons.Default.Person
+            }
+
+            LazyColumn(Modifier.fillMaxSize()) {
+                item {
+                    val label = when (subTab) {
+                        1 -> "FOLDERS"
+                        2 -> "ALBUMS"
+                        else -> "ARTISTS"
+                    }
+                    Text(
+                        text = "${grouped.size} $label",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
+                    )
+                }
+                items(grouped.entries.toList(), key = { it.key }) { (groupName, list) ->
+                    val isSelected = groupName in selectedMusicGroups
+                    val totalDur = list.sumOf { it.durationMs }
+                    val durText = if (totalDur > 0L) " • ${MediaRepository.formatDuration(totalDur)}" else ""
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 8.dp, vertical = 3.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(
+                                if (isSelected) MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f)
+                                else Color.Transparent
+                            )
+                            .then(
+                                if (isSelected) Modifier.border(1.dp, MaxGreen.copy(alpha = 0.50f), RoundedCornerShape(14.dp))
+                                else Modifier
+                            )
+                            .combinedClickable(
+                                onClick = {
+                                    if (selectionMode) onToggleSelectMusicGroup(groupName)
+                                    else onSelectGroup(Pair(subTab, groupName))
+                                },
+                                onLongClick = { onToggleSelectMusicGroup(groupName) }
+                            )
+                            .padding(horizontal = 10.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = groupIcon,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(34.dp)
                         )
-                    }
-                }
-                1 -> {
-                    val byFolder = audios.groupBy { it.folderName }
-                    LazyColumn(Modifier.fillMaxSize()) {
-                        items(byFolder.entries.toList()) { (folder, list) ->
-                            ListItem(
-                                headlineContent = { Text(folder) },
-                                supportingContent = { Text("${list.size} songs") },
-                                leadingContent = { Icon(Icons.Default.Folder, null) },
-                                modifier = Modifier.clickable { list.firstOrNull()?.let(onOpenAudio) }
+                        Spacer(Modifier.width(14.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = groupName,
+                                style = MaterialTheme.typography.bodyLarge,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
-                        }
-                    }
-                }
-                2 -> {
-                    val byAlbum = audios.groupBy { it.album }
-                    LazyColumn(Modifier.fillMaxSize()) {
-                        items(byAlbum.entries.toList()) { (album, list) ->
-                            ListItem(
-                                headlineContent = { Text(album) },
-                                supportingContent = { Text("${list.size} songs") },
-                                leadingContent = { Icon(Icons.Default.Album, null) },
-                                modifier = Modifier.clickable { list.firstOrNull()?.let(onOpenAudio) }
-                            )
-                        }
-                    }
-                }
-                else -> {
-                    val byArtist = audios.groupBy { it.artist }
-                    LazyColumn(Modifier.fillMaxSize()) {
-                        items(byArtist.entries.toList()) { (artist, list) ->
-                            ListItem(
-                                headlineContent = { Text(artist) },
-                                supportingContent = { Text("${list.size} songs") },
-                                leadingContent = { Icon(Icons.Default.Person, null) },
-                                modifier = Modifier.clickable { list.firstOrNull()?.let(onOpenAudio) }
+                            Text(
+                                text = "${list.size} song${if (list.size == 1) "" else "s"}$durText",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                     }
@@ -2215,7 +2894,7 @@ private fun PlaylistTab(
     onSelectPlaylist: (String) -> Unit,
     onDeletePlaylist: (String) -> Unit,
     onOpenVideo: (VideoItem, List<VideoItem>) -> Unit,
-    onOpenAudio: (AudioItem) -> Unit
+    onOpenAudio: (AudioItem, List<AudioItem>) -> Unit
 ) {
     val activePlaylist = playlists.firstOrNull { it.id == selectedPlaylistId }
     if (activePlaylist != null) {
@@ -2243,7 +2922,7 @@ private fun PlaylistTab(
                         headlineContent = { Text(track.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                         supportingContent = { Text("Music • ${track.artist}") },
                         leadingContent = { Icon(Icons.Default.MusicNote, null, tint = MaxGreen) },
-                        modifier = Modifier.clickable { onOpenAudio(track) }
+                        modifier = Modifier.clickable { onOpenAudio(track, playlistAudios) }
                     )
                 }
             }

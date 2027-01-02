@@ -5,6 +5,8 @@ import android.app.PendingIntent
 import android.app.PictureInPictureParams
 import android.app.RemoteAction
 import android.content.BroadcastReceiver
+import android.content.ComponentName
+import android.content.ContentUris
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
@@ -30,11 +32,13 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.session.MediaController
+import androidx.media3.session.SessionToken
 import com.maxplayer.app.data.*
-import com.maxplayer.app.player.AudioEffectController
+import com.maxplayer.app.player.AudioPlaybackService
 import com.maxplayer.app.ui.screens.EqualizerPanel
 import com.maxplayer.app.ui.screens.HomeScreen
 import com.maxplayer.app.ui.screens.PlayerScreen
@@ -170,15 +174,41 @@ class MainActivity : ComponentActivity() {
         super.onDestroy()
     }
 
-    private fun hasStorageAccess(): Boolean {
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            Environment.isExternalStorageManager()
+    private fun hasAllFilesAccess(): Boolean {
+        return Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && Environment.isExternalStorageManager()
+    }
+
+    private fun hasStandardMediaPermissions(): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            ContextCompat.checkSelfPermission(this, Manifest.permission.READ_MEDIA_VIDEO) == PackageManager.PERMISSION_GRANTED ||
+                ContextCompat.checkSelfPermission(this, Manifest.permission.READ_MEDIA_AUDIO) == PackageManager.PERMISSION_GRANTED
         } else {
-            ContextCompat.checkSelfPermission(
-                this,
-                Manifest.permission.READ_EXTERNAL_STORAGE
-            ) == PackageManager.PERMISSION_GRANTED
+            ContextCompat.checkSelfPermission(this, Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
         }
+    }
+
+    private fun hasStorageAccess(): Boolean {
+        return hasAllFilesAccess() || hasStandardMediaPermissions()
+    }
+
+    private fun missingRuntimePermissions(): Array<String> {
+        val needed = mutableListOf<String>()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            if (ContextCompat.checkSelfPermission(this, Manifest.permission.READ_MEDIA_VIDEO) != PackageManager.PERMISSION_GRANTED) {
+                needed.add(Manifest.permission.READ_MEDIA_VIDEO)
+            }
+            if (ContextCompat.checkSelfPermission(this, Manifest.permission.READ_MEDIA_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                needed.add(Manifest.permission.READ_MEDIA_AUDIO)
+            }
+            if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                needed.add(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        } else {
+            if (ContextCompat.checkSelfPermission(this, Manifest.permission.READ_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {
+                needed.add(Manifest.permission.READ_EXTERNAL_STORAGE)
+            }
+        }
+        return needed.toTypedArray()
     }
 
     private fun openAllFilesAccessSettings() {
@@ -197,6 +227,40 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun openAppNotificationSettings() {
+        runCatching {
+            val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+            }
+            startActivity(intent)
+        }.onFailure {
+            runCatching {
+                startActivity(
+                    Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName"))
+                )
+            }
+        }
+    }
+
+    private fun AudioItem.toMediaItem(): MediaItem {
+        val metaBuilder = MediaMetadata.Builder()
+            .setTitle(title)
+            .setArtist(artist)
+            .setAlbumTitle(album)
+        if (albumId > 0L) {
+            val artUri = ContentUris.withAppendedId(
+                Uri.parse("content://media/external/audio/albumart"),
+                albumId
+            )
+            metaBuilder.setArtworkUri(artUri)
+        }
+        return MediaItem.Builder()
+            .setMediaId(uri.toString())
+            .setUri(uri)
+            .setMediaMetadata(metaBuilder.build())
+            .build()
+    }
+
     @OptIn(UnstableApi::class)
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -210,6 +274,7 @@ class MainActivity : ComponentActivity() {
 
         val prefsManager = PreferencesManager(applicationContext)
         val externalUri: Uri? = intent?.data
+        val isExternalAudio = intent?.type?.startsWith("audio/") == true
 
         setContent {
             var settings by remember { mutableStateOf(prefsManager.loadSettings()) }
@@ -221,6 +286,7 @@ class MainActivity : ComponentActivity() {
             var homeNavState by remember {
                 mutableStateOf(
                     HomeNavState(
+                        selectedTab = if (isExternalAudio) 1 else 0,
                         videoViewMode = if (settings.homeMediaViewMode == "VIDEOS") VideoViewMode.ALL_VIDEOS else VideoViewMode.FOLDERS
                     )
                 )
@@ -236,6 +302,7 @@ class MainActivity : ComponentActivity() {
                 val lifecycleOwner = LocalLifecycleOwner.current
 
                 var hasPermission by remember { mutableStateOf(hasStorageAccess()) }
+                var hasRequestedInitialRuntimePerms by remember { mutableStateOf(false) }
                 var videos by remember { mutableStateOf<List<VideoItem>>(emptyList()) }
                 var audios by remember { mutableStateOf<List<AudioItem>>(emptyList()) }
                 var isRefreshing by remember { mutableStateOf(false) }
@@ -245,34 +312,146 @@ class MainActivity : ComponentActivity() {
 
                 var activeQueue by remember {
                     mutableStateOf<Pair<List<Pair<Uri, String>>, Int>?>(
-                        externalUri?.let { Pair(listOf(Pair(it, it.lastPathSegment ?: "Video")), 0) }
+                        if (externalUri != null && !isExternalAudio) {
+                            Pair(listOf(Pair(externalUri, externalUri.lastPathSegment ?: "Video")), 0)
+                        } else null
                     )
                 }
 
-                val musicPlayer = remember { ExoPlayer.Builder(applicationContext).build() }
-                val musicEffectController = remember { AudioEffectController() }
+                // Media3 MediaController bound to AudioPlaybackService (background playback + MediaStyle notification)
+                var musicController by remember { mutableStateOf<MediaController?>(null) }
+                var pendingAudioQueue by remember {
+                    mutableStateOf<Pair<List<AudioItem>, Int>?>(
+                        if (externalUri != null && isExternalAudio) {
+                            val extTrack = AudioItem(
+                                id = -1L,
+                                uri = externalUri,
+                                title = externalUri.lastPathSegment?.substringBeforeLast('.') ?: "Audio",
+                                artist = "Unknown Artist",
+                                album = "External",
+                                folderName = "External",
+                                durationMs = 0L
+                            )
+                            Pair(listOf(extTrack), 0)
+                        } else null
+                    )
+                }
                 var playingAudio by remember { mutableStateOf<AudioItem?>(null) }
                 var isAudioPlaying by remember { mutableStateOf(false) }
+                var audioPositionMs by remember { mutableLongStateOf(0L) }
+                var audioDurationMs by remember { mutableLongStateOf(0L) }
+                var audioShuffleEnabled by remember { mutableStateOf(false) }
+                var audioRepeatMode by remember { mutableIntStateOf(Player.REPEAT_MODE_OFF) }
+                val latestAudios by rememberUpdatedState(audios)
 
-                DisposableEffect(musicPlayer) {
+                fun resolveAudioFromMediaItem(mediaItem: MediaItem?): AudioItem? {
+                    if (mediaItem == null) return null
+                    val idStr = mediaItem.mediaId.ifBlank { mediaItem.localConfiguration?.uri?.toString().orEmpty() }
+                    latestAudios.firstOrNull { it.uri.toString() == idStr }?.let { return it }
+                    val uri = mediaItem.localConfiguration?.uri ?: runCatching { Uri.parse(idStr) }.getOrNull() ?: return null
+                    val meta = mediaItem.mediaMetadata
+                    return AudioItem(
+                        id = -1L,
+                        uri = uri,
+                        title = meta.title?.toString()?.takeIf { it.isNotBlank() } ?: uri.lastPathSegment ?: "Audio",
+                        artist = meta.artist?.toString()?.takeIf { it.isNotBlank() } ?: "Unknown Artist",
+                        album = meta.albumTitle?.toString()?.takeIf { it.isNotBlank() } ?: "Music",
+                        folderName = "Music",
+                        durationMs = 0L
+                    )
+                }
+
+                fun startAudioQueueOnController(controller: MediaController, queue: List<AudioItem>, startIndex: Int) {
+                    if (queue.isEmpty()) return
+                    val safeIdx = startIndex.coerceIn(0, queue.lastIndex)
+                    val items = queue.map { it.toMediaItem() }
+                    controller.setMediaItems(items, safeIdx, 0L)
+                    controller.prepare()
+                    controller.play()
+                    playingAudio = queue[safeIdx]
+                    audioPositionMs = 0L
+                    audioDurationMs = queue[safeIdx].durationMs
+                    AudioPlaybackService.updateAudioEffects(settings)
+                }
+
+                DisposableEffect(Unit) {
+                    val token = SessionToken(applicationContext, ComponentName(applicationContext, AudioPlaybackService::class.java))
+                    val future = MediaController.Builder(applicationContext, token).buildAsync()
                     val listener = object : Player.Listener {
                         override fun onIsPlayingChanged(playing: Boolean) {
                             isAudioPlaying = playing
                         }
 
-                        override fun onAudioSessionIdChanged(audioSessionId: Int) {
-                            musicEffectController.apply(audioSessionId, settings)
+                        override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                            playingAudio = resolveAudioFromMediaItem(mediaItem)
+                            audioPositionMs = musicController?.currentPosition?.coerceAtLeast(0L) ?: 0L
+                            val dur = musicController?.duration?.coerceAtLeast(0L) ?: 0L
+                            if (dur > 0L) audioDurationMs = dur
+                        }
+
+                        override fun onPlaybackStateChanged(playbackState: Int) {
+                            val ctrl = musicController ?: return
+                            if (ctrl.mediaItemCount == 0) {
+                                playingAudio = null
+                                isAudioPlaying = false
+                            } else {
+                                val dur = ctrl.duration.coerceAtLeast(0L)
+                                if (dur > 0L) audioDurationMs = dur
+                            }
+                        }
+
+                        override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) {
+                            audioShuffleEnabled = shuffleModeEnabled
+                        }
+
+                        override fun onRepeatModeChanged(repeatMode: Int) {
+                            audioRepeatMode = repeatMode
                         }
                     }
-                    musicPlayer.addListener(listener)
+
+                    future.addListener(
+                        {
+                            val ctrl = runCatching { future.get() }.getOrNull() ?: return@addListener
+                            musicController = ctrl
+                            ctrl.addListener(listener)
+                            isAudioPlaying = ctrl.isPlaying
+                            audioShuffleEnabled = ctrl.shuffleModeEnabled
+                            audioRepeatMode = ctrl.repeatMode
+                            if (ctrl.mediaItemCount > 0) {
+                                playingAudio = resolveAudioFromMediaItem(ctrl.currentMediaItem)
+                                audioPositionMs = ctrl.currentPosition.coerceAtLeast(0L)
+                                audioDurationMs = ctrl.duration.coerceAtLeast(0L)
+                            }
+                            pendingAudioQueue?.let { (q, idx) ->
+                                pendingAudioQueue = null
+                                startAudioQueueOnController(ctrl, q, idx)
+                            }
+                        },
+                        ContextCompat.getMainExecutor(applicationContext)
+                    )
+
                     onDispose {
-                        musicPlayer.removeListener(listener)
-                        musicEffectController.release()
-                        musicPlayer.release()
+                        musicController?.removeListener(listener)
+                        MediaController.releaseFuture(future)
+                        musicController = null
                     }
                 }
 
-                // Keep musicPlayer effects synced whenever user edits Equalizer settings
+                // Poll audio playback progress smoothly for mini-player & Now Playing sheet
+                LaunchedEffect(musicController, playingAudio, isAudioPlaying) {
+                    while (playingAudio != null) {
+                        val ctrl = musicController
+                        if (ctrl != null) {
+                            audioPositionMs = ctrl.currentPosition.coerceAtLeast(0L)
+                            val dur = ctrl.duration.coerceAtLeast(0L)
+                            if (dur > 0L) audioDurationMs = dur
+                            else if ((playingAudio?.durationMs ?: 0L) > 0L) audioDurationMs = playingAudio!!.durationMs
+                        }
+                        delay(if (isAudioPlaying) 400L else 1000L)
+                    }
+                }
+
+                // Keep AudioPlaybackService effects synced live whenever Equalizer / Volume Boost changes
                 LaunchedEffect(
                     settings.eqEnabled,
                     settings.eqBandLevelsMb,
@@ -282,7 +461,7 @@ class MainActivity : ComponentActivity() {
                     settings.volumeBoostEnabled,
                     playingAudio
                 ) {
-                    musicEffectController.apply(musicPlayer.audioSessionId, settings)
+                    AudioPlaybackService.updateAudioEffects(settings)
                 }
 
                 // Non-blocking background deep media scan (cancels any stale overlapping scan)
@@ -317,6 +496,37 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
+                // Runtime permissions launcher (Photos & Videos, Music & Audio, Notifications)
+                val runtimePermissionsLauncher = rememberLauncherForActivityResult(
+                    ActivityResultContracts.RequestMultiplePermissions()
+                ) {
+                    val grantedNow = hasStorageAccess()
+                    hasPermission = grantedNow
+                    if (grantedNow) {
+                        scanMediaInBackground(showPullSpinner = false)
+                    }
+                }
+
+                fun requestRuntimePermissions() {
+                    val missing = missingRuntimePermissions()
+                    if (missing.isNotEmpty()) {
+                        runtimePermissionsLauncher.launch(missing)
+                    } else {
+                        openAppNotificationSettings()
+                    }
+                }
+
+                // Prompt runtime Notifications + Photos & Videos + Music & Audio permissions cleanly after splash
+                LaunchedEffect(showSplash) {
+                    if (!showSplash && !hasRequestedInitialRuntimePerms) {
+                        hasRequestedInitialRuntimePerms = true
+                        val missing = missingRuntimePermissions()
+                        if (missing.isNotEmpty()) {
+                            runtimePermissionsLauncher.launch(missing)
+                        }
+                    }
+                }
+
                 LaunchedEffect(Unit) {
                     if (showSplash) {
                         val splashStart = System.currentTimeMillis()
@@ -341,21 +551,6 @@ class MainActivity : ComponentActivity() {
                         showSplash = false
                     } else if (hasPermission) {
                         scanMediaInBackground(showPullSpinner = false)
-                    }
-                }
-
-                val legacyPermissionLauncher = rememberLauncherForActivityResult(
-                    ActivityResultContracts.RequestPermission()
-                ) { granted ->
-                    hasPermission = granted
-                    if (granted) scanMediaInBackground(showPullSpinner = false)
-                }
-
-                fun requestStorageAccess() {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                        openAllFilesAccessSettings()
-                    } else {
-                        legacyPermissionLauncher.launch(Manifest.permission.READ_EXTERNAL_STORAGE)
                     }
                 }
 
@@ -435,6 +630,7 @@ class MainActivity : ComponentActivity() {
                             },
                             onRescanMedia = { scanMediaInBackground(showPullSpinner = false) },
                             onOpenAllFilesSettings = { openAllFilesAccessSettings() },
+                            onRequestRuntimePermissions = { requestRuntimePermissions() },
                             onOpenEqualizer = { showFullEqualizer = true },
                             onOpenPrivacy = {
                                 showSettings = false
@@ -447,7 +643,7 @@ class MainActivity : ComponentActivity() {
                             },
                             onOpenNetworkStream = { url ->
                                 showSettings = false
-                                musicPlayer.pause()
+                                musicController?.pause()
                                 activeQueue = Pair(listOf(Pair(Uri.parse(url), url)), 0)
                             },
                             onBack = { showSettings = false }
@@ -470,36 +666,89 @@ class MainActivity : ComponentActivity() {
                             isBackgroundScanning = isBackgroundScanning,
                             playingAudio = playingAudio,
                             isAudioPlaying = isAudioPlaying,
+                            audioPositionMs = audioPositionMs,
+                            audioDurationMs = audioDurationMs,
+                            audioShuffleEnabled = audioShuffleEnabled,
+                            audioRepeatMode = audioRepeatMode,
                             onHashPin = { pin -> prefsManager.hashPin(pin) },
                             onUpdateSettings = { updated ->
                                 settings = updated
                                 prefsManager.saveSettings(updated)
                             },
                             onToggleAudioPlayPause = {
-                                if (musicPlayer.isPlaying) musicPlayer.pause() else musicPlayer.play()
+                                val ctrl = musicController
+                                if (ctrl != null) {
+                                    if (ctrl.isPlaying) ctrl.pause() else ctrl.play()
+                                }
+                            },
+                            onAudioNext = {
+                                musicController?.let { ctrl ->
+                                    if (ctrl.hasNextMediaItem()) ctrl.seekToNextMediaItem()
+                                }
+                            },
+                            onAudioPrevious = {
+                                musicController?.let { ctrl ->
+                                    if (ctrl.currentPosition > 3000L) ctrl.seekTo(0L)
+                                    else if (ctrl.hasPreviousMediaItem()) ctrl.seekToPreviousMediaItem()
+                                }
+                            },
+                            onAudioSeekTo = { posMs ->
+                                musicController?.seekTo(posMs)
+                                audioPositionMs = posMs
+                            },
+                            onToggleAudioShuffle = {
+                                musicController?.let { ctrl ->
+                                    ctrl.shuffleModeEnabled = !ctrl.shuffleModeEnabled
+                                }
+                            },
+                            onCycleAudioRepeat = {
+                                musicController?.let { ctrl ->
+                                    ctrl.repeatMode = when (ctrl.repeatMode) {
+                                        Player.REPEAT_MODE_OFF -> Player.REPEAT_MODE_ALL
+                                        Player.REPEAT_MODE_ALL -> Player.REPEAT_MODE_ONE
+                                        else -> Player.REPEAT_MODE_OFF
+                                    }
+                                }
                             },
                             onCloseAudioPlayer = {
-                                musicPlayer.stop()
+                                musicController?.stop()
+                                musicController?.clearMediaItems()
                                 playingAudio = null
+                                isAudioPlaying = false
+                                audioPositionMs = 0L
+                                audioDurationMs = 0L
                             },
-                            onRequestPermission = { requestStorageAccess() },
+                            onOpenEqualizer = { showFullEqualizer = true },
+                            onRequestPermission = { requestRuntimePermissions() },
+                            onRequestAllFilesAccess = { openAllFilesAccessSettings() },
                             onRefresh = { scanMediaInBackground(showPullSpinner = true) },
                             onOpenVideo = { video, list ->
-                                musicPlayer.pause()
+                                musicController?.pause()
                                 prefsManager.markVideoPlayed(video.uri.toString())
                                 playedUris = prefsManager.getPlayedUris()
                                 val queuePairs = list.map { Pair(it.uri, it.title) }
                                 val idx = list.indexOfFirst { it.uri == video.uri }.coerceAtLeast(0)
                                 activeQueue = Pair(queuePairs, idx)
                             },
-                            onOpenAudio = { track ->
-                                playingAudio = track
-                                musicPlayer.setMediaItem(MediaItem.fromUri(track.uri))
-                                musicPlayer.prepare()
-                                musicPlayer.play()
+                            onOpenAudio = { track, queue ->
+                                // Ensure Notifications permission is prompted on Android 13+ so playback notification appears
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                                    ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+                                ) {
+                                    runtimePermissionsLauncher.launch(arrayOf(Manifest.permission.POST_NOTIFICATIONS))
+                                }
+                                val effectiveQueue = queue.ifEmpty { listOf(track) }
+                                val idx = effectiveQueue.indexOfFirst { it.uri == track.uri }.coerceAtLeast(0)
+                                val ctrl = musicController
+                                if (ctrl != null) {
+                                    startAudioQueueOnController(ctrl, effectiveQueue, idx)
+                                } else {
+                                    pendingAudioQueue = Pair(effectiveQueue, idx)
+                                    playingAudio = track
+                                }
                             },
                             onOpenNetworkStream = { url ->
-                                musicPlayer.pause()
+                                musicController?.pause()
                                 activeQueue = Pair(listOf(Pair(Uri.parse(url), url)), 0)
                             },
                             openPrivacyRequest = pendingOpenPrivacy,
@@ -542,7 +791,39 @@ class MainActivity : ComponentActivity() {
                                     } else {
                                         Toast.makeText(
                                             this@MainActivity,
-                                            "Could not delete selected file(s). Check All Files Access permission.",
+                                            "Could not delete selected file(s). Allow All Files Access in Settings.",
+                                            Toast.LENGTH_SHORT
+                                        ).show()
+                                    }
+                                }
+                            },
+                            onDeleteAudios = { targets ->
+                                scope.launch {
+                                    val deleted = MediaRepository.deleteAudios(
+                                        context = this@MainActivity,
+                                        targets = targets
+                                    )
+                                    if (deleted.isNotEmpty()) {
+                                        if (playingAudio?.uri?.toString() in deleted) {
+                                            musicController?.stop()
+                                            musicController?.clearMediaItems()
+                                            playingAudio = null
+                                            isAudioPlaying = false
+                                        }
+                                        val remainingAudios = audios.filterNot { it.uri.toString() in deleted }
+                                        audios = remainingAudios
+                                        playlists = prefsManager.removeItemsFromAllPlaylists(deleted)
+                                        MediaRepository.saveCachedLibrary(this@MainActivity, videos, remainingAudios)
+                                        Toast.makeText(
+                                            this@MainActivity,
+                                            "Deleted ${deleted.size} audio file${if (deleted.size == 1) "" else "s"}",
+                                            Toast.LENGTH_SHORT
+                                        ).show()
+                                        scanMediaInBackground(showPullSpinner = false)
+                                    } else {
+                                        Toast.makeText(
+                                            this@MainActivity,
+                                            "Could not delete selected audio file(s). Allow All Files Access in Settings.",
                                             Toast.LENGTH_SHORT
                                         ).show()
                                     }
@@ -554,6 +835,17 @@ class MainActivity : ComponentActivity() {
                                     Toast.makeText(
                                         this@MainActivity,
                                         if (ok) "Renamed successfully" else "Could not rename file",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                    if (ok) scanMediaInBackground(showPullSpinner = false)
+                                }
+                            },
+                            onRenameAudio = { audio, newName ->
+                                scope.launch {
+                                    val ok = MediaRepository.renameAudio(this@MainActivity, audio, newName)
+                                    Toast.makeText(
+                                        this@MainActivity,
+                                        if (ok) "Renamed successfully" else "Could not rename audio file",
                                         Toast.LENGTH_SHORT
                                     ).show()
                                     if (ok) scanMediaInBackground(showPullSpinner = false)

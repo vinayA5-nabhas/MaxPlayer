@@ -269,31 +269,45 @@ object MediaRepository {
         val mediaStoreByPath = LinkedHashMap<String, AudioItem>()
         val fallbackList = mutableListOf<AudioItem>()
 
-        val projection = arrayOf(
-            MediaStore.Audio.Media._ID,
-            MediaStore.Audio.Media.TITLE,
-            MediaStore.Audio.Media.ARTIST,
-            MediaStore.Audio.Media.ALBUM,
-            MediaStore.Audio.Media.BUCKET_DISPLAY_NAME,
-            MediaStore.Audio.Media.DURATION,
+        val projection = buildList {
+            add(MediaStore.Audio.Media._ID)
+            add(MediaStore.Audio.Media.TITLE)
+            add(MediaStore.Audio.Media.DISPLAY_NAME)
+            add(MediaStore.Audio.Media.ARTIST)
+            add(MediaStore.Audio.Media.ALBUM)
+            add(MediaStore.Audio.Media.ALBUM_ID)
+            add(MediaStore.Audio.Media.DURATION)
+            add(MediaStore.Audio.Media.SIZE)
+            add(MediaStore.Audio.Media.DATE_ADDED)
             @Suppress("DEPRECATION")
-            MediaStore.Audio.Media.DATA
-        )
+            add(MediaStore.Audio.Media.DATA)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                add(MediaStore.Audio.Media.BUCKET_DISPLAY_NAME)
+            }
+        }.toTypedArray()
+
+        val selection = "${MediaStore.Audio.Media.IS_RINGTONE} = 0 AND ${MediaStore.Audio.Media.IS_NOTIFICATION} = 0 AND ${MediaStore.Audio.Media.IS_ALARM} = 0"
 
         try {
             context.contentResolver.query(
                 MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
                 projection,
-                "${MediaStore.Audio.Media.IS_MUSIC} != 0",
+                selection,
                 null,
                 "${MediaStore.Audio.Media.TITLE} ASC"
             )?.use { cursor ->
                 val idCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media._ID)
-                val titleCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.TITLE)
-                val artistCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.ARTIST)
-                val albumCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.ALBUM)
-                val folderCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.BUCKET_DISPLAY_NAME)
-                val durCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.DURATION)
+                val titleCol = cursor.getColumnIndex(MediaStore.Audio.Media.TITLE)
+                val nameCol = cursor.getColumnIndex(MediaStore.Audio.Media.DISPLAY_NAME)
+                val artistCol = cursor.getColumnIndex(MediaStore.Audio.Media.ARTIST)
+                val albumCol = cursor.getColumnIndex(MediaStore.Audio.Media.ALBUM)
+                val albumIdCol = cursor.getColumnIndex(MediaStore.Audio.Media.ALBUM_ID)
+                val durCol = cursor.getColumnIndex(MediaStore.Audio.Media.DURATION)
+                val sizeCol = cursor.getColumnIndex(MediaStore.Audio.Media.SIZE)
+                val dateCol = cursor.getColumnIndex(MediaStore.Audio.Media.DATE_ADDED)
+                val folderCol = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    cursor.getColumnIndex(MediaStore.Audio.Media.BUCKET_DISPLAY_NAME)
+                } else -1
                 @Suppress("DEPRECATION")
                 val dataCol = cursor.getColumnIndex(MediaStore.Audio.Media.DATA)
 
@@ -301,14 +315,31 @@ object MediaRepository {
                     val id = cursor.getLong(idCol)
                     val uri = ContentUris.withAppendedId(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, id)
                     val rawPath = if (dataCol >= 0) cursor.getString(dataCol) else null
+                    val rawTitle = if (titleCol >= 0) cursor.getString(titleCol) else null
+                    val displayName = if (nameCol >= 0) cursor.getString(nameCol) else null
+                    val title = rawTitle?.takeIf { it.isNotBlank() }
+                        ?: displayName?.substringBeforeLast('.')?.takeIf { it.isNotBlank() }
+                        ?: "Unknown Track"
+                    val rawArtist = if (artistCol >= 0) cursor.getString(artistCol) else null
+                    val artist = if (rawArtist.isNullOrBlank() || rawArtist == "<unknown>") "Unknown Artist" else rawArtist
+                    val rawAlbum = if (albumCol >= 0) cursor.getString(albumCol) else null
+                    val album = if (rawAlbum.isNullOrBlank() || rawAlbum == "<unknown>") "Unknown Album" else rawAlbum
+                    val folder = (if (folderCol >= 0) cursor.getString(folderCol) else null)
+                        ?.takeIf { it.isNotBlank() }
+                        ?: rawPath?.let { File(it).parentFile?.name }
+                        ?: "Music"
+
                     val item = AudioItem(
                         id = id,
                         uri = uri,
-                        title = cursor.getString(titleCol) ?: "Unknown Track",
-                        artist = cursor.getString(artistCol) ?: "Unknown Artist",
-                        album = cursor.getString(albumCol) ?: "Unknown Album",
-                        folderName = cursor.getString(folderCol) ?: "Music",
-                        durationMs = cursor.getLong(durCol).coerceAtLeast(0L)
+                        title = title,
+                        artist = artist,
+                        album = album,
+                        folderName = folder,
+                        durationMs = if (durCol >= 0) cursor.getLong(durCol).coerceAtLeast(0L) else 0L,
+                        albumId = if (albumIdCol >= 0) cursor.getLong(albumIdCol).coerceAtLeast(0L) else 0L,
+                        sizeBytes = if (sizeCol >= 0) cursor.getLong(sizeCol).coerceAtLeast(0L) else 0L,
+                        dateAddedSec = if (dateCol >= 0) cursor.getLong(dateCol) else 0L
                     )
                     if (!rawPath.isNullOrBlank()) {
                         val key = runCatching { File(rawPath).canonicalPath }.getOrDefault(rawPath)
@@ -325,23 +356,52 @@ object MediaRepository {
         val merged = LinkedHashMap<String, AudioItem>()
         val roots = getStorageRoots(context)
         var nextFsId = -1L
+        var probedCount = 0
 
         if (roots.isNotEmpty()) {
             val diskFiles = scanFilesByExtension(roots, AUDIO_EXTENSIONS)
             for (file in diskFiles) {
+                val parentLower = file.parentFile?.name?.lowercase(Locale.US) ?: ""
+                if (parentLower in setOf("ringtones", "notifications", "alarms")) continue
+
                 val canonical = runCatching { file.canonicalPath }.getOrDefault(file.absolutePath)
                 val existing = mediaStoreByPath[canonical]
                 if (existing != null) {
                     merged[canonical] = existing
                 } else {
+                    var title = file.nameWithoutExtension.ifBlank { file.name }
+                    var artist = "Unknown Artist"
+                    var album = file.parentFile?.name ?: "Music"
+                    var durationMs = 0L
+
+                    if (probedCount < 100) {
+                        probedCount++
+                        val retriever = MediaMetadataRetriever()
+                        runCatching {
+                            retriever.setDataSource(file.absolutePath)
+                            retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_TITLE)
+                                ?.takeIf { it.isNotBlank() }?.let { title = it }
+                            retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ARTIST)
+                                ?.takeIf { it.isNotBlank() }?.let { artist = it }
+                            retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUM)
+                                ?.takeIf { it.isNotBlank() }?.let { album = it }
+                            durationMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
+                                ?.toLongOrNull() ?: 0L
+                        }
+                        runCatching { retriever.release() }
+                    }
+
                     merged[canonical] = AudioItem(
                         id = nextFsId--,
                         uri = Uri.fromFile(file),
-                        title = file.nameWithoutExtension.ifBlank { file.name },
-                        artist = "Unknown Artist",
-                        album = file.parentFile?.name ?: "Music",
+                        title = title,
+                        artist = artist,
+                        album = album,
                         folderName = file.parentFile?.name ?: "Music",
-                        durationMs = 0L
+                        durationMs = durationMs.coerceAtLeast(0L),
+                        albumId = 0L,
+                        sizeBytes = file.length().coerceAtLeast(0L),
+                        dateAddedSec = file.lastModified() / 1000L
                     )
                 }
             }
@@ -416,7 +476,10 @@ object MediaRepository {
                         artist = o.optString("artist", "Unknown Artist"),
                         album = o.optString("album", "Music"),
                         folderName = o.optString("folder", "Music"),
-                        durationMs = o.optLong("dur", 0L)
+                        durationMs = o.optLong("dur", 0L),
+                        albumId = o.optLong("albumId", 0L),
+                        sizeBytes = o.optLong("size", 0L),
+                        dateAddedSec = o.optLong("date", 0L)
                     )
                 )
             }
@@ -454,6 +517,9 @@ object MediaRepository {
                         put("album", a.album)
                         put("folder", a.folderName)
                         put("dur", a.durationMs)
+                        put("albumId", a.albumId)
+                        put("size", a.sizeBytes)
+                        put("date", a.dateAddedSec)
                     }
                 )
             }
@@ -798,5 +864,133 @@ object MediaRepository {
             }
         }
         return dirs.values.sortedBy { it.name.lowercase(Locale.US) }
+    }
+
+    private fun resolvePhysicalAudioFile(context: Context, uri: Uri): File? {
+        if (uri.scheme == "file" && !uri.path.isNullOrBlank()) {
+            return File(uri.path!!)
+        }
+        if (uri.scheme == "content") {
+            @Suppress("DEPRECATION")
+            val projection = arrayOf(MediaStore.Audio.Media.DATA)
+            runCatching {
+                context.contentResolver.query(uri, projection, null, null, null)?.use { cursor ->
+                    if (cursor.moveToFirst()) {
+                        @Suppress("DEPRECATION")
+                        val col = cursor.getColumnIndex(MediaStore.Audio.Media.DATA)
+                        if (col >= 0) {
+                            val path = cursor.getString(col)
+                            if (!path.isNullOrBlank()) return File(path)
+                        }
+                    }
+                }
+            }
+        }
+        return null
+    }
+
+    /**
+     * Permanently deletes ONLY the specified audio files from device storage & MediaStore.
+     * Strictly guarded to AUDIO_EXTENSIONS so folders and non-audio files are never touched.
+     */
+    suspend fun deleteAudios(
+        context: Context,
+        targets: List<AudioItem>
+    ): Set<String> = withContext(Dispatchers.IO) {
+        val deletedUris = linkedSetOf<String>()
+
+        for (audio in targets) {
+            val file = resolvePhysicalAudioFile(context, audio.uri)
+            var removed = false
+
+            if (file != null && file.isFile && file.extension.lowercase(Locale.US) in AUDIO_EXTENSIONS) {
+                if (file.exists()) {
+                    if (runCatching { file.delete() }.getOrDefault(false)) {
+                        removed = true
+                    }
+                } else {
+                    removed = true
+                }
+            } else if (file != null && !file.exists()) {
+                removed = true
+            }
+
+            if (audio.uri.scheme == "content") {
+                val rows = runCatching { context.contentResolver.delete(audio.uri, null, null) }.getOrDefault(0)
+                if (rows > 0) removed = true
+            } else if (file != null && file.extension.lowercase(Locale.US) in AUDIO_EXTENSIONS) {
+                runCatching {
+                    @Suppress("DEPRECATION")
+                    context.contentResolver.delete(
+                        MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
+                        "${MediaStore.Audio.Media.DATA} = ?",
+                        arrayOf(file.absolutePath)
+                    )
+                }
+            }
+
+            if (removed) {
+                deletedUris.add(audio.uri.toString())
+            }
+        }
+
+        deletedUris
+    }
+
+    /**
+     * Renames an audio file on storage (preserving its original extension) and updates MediaStore.
+     */
+    suspend fun renameAudio(
+        context: Context,
+        audio: AudioItem,
+        newNameInput: String
+    ): Boolean = withContext(Dispatchers.IO) {
+        val src = resolvePhysicalAudioFile(context, audio.uri) ?: return@withContext false
+        if (!src.exists() || !src.isFile) return@withContext false
+        val parent = src.parentFile ?: return@withContext false
+
+        val sanitized = newNameInput.trim().replace(Regex("[\\/:*?\"<>|]"), "_")
+        if (sanitized.isEmpty()) return@withContext false
+
+        val origExt = src.extension
+        val finalName = if (origExt.isNotEmpty() && !sanitized.endsWith(".$origExt", ignoreCase = true)) {
+            "$sanitized.$origExt"
+        } else {
+            sanitized
+        }
+        val dest = File(parent, finalName)
+        if (dest.absolutePath == src.absolutePath || dest.exists()) return@withContext false
+
+        val renamed = runCatching { src.renameTo(dest) }.getOrDefault(false)
+        if (renamed) {
+            runCatching {
+                if (audio.uri.scheme == "content") {
+                    context.contentResolver.delete(audio.uri, null, null)
+                }
+                MediaScannerConnection.scanFile(context, arrayOf(dest.absolutePath), null, null)
+            }
+        }
+        renamed
+    }
+
+    /**
+     * Converts audio URIs into Share-safe content:// URIs using FileProvider for file:// items.
+     */
+    fun resolveShareableAudioUris(context: Context, targets: List<AudioItem>): ArrayList<Uri> {
+        val result = ArrayList<Uri>(targets.size)
+        val authority = "${context.packageName}.fileprovider"
+        for (audio in targets) {
+            if (audio.uri.scheme == "content") {
+                result.add(audio.uri)
+            } else if (audio.uri.scheme == "file" && !audio.uri.path.isNullOrBlank()) {
+                val file = File(audio.uri.path!!)
+                if (file.exists()) {
+                    runCatching {
+                        result.add(FileProvider.getUriForFile(context, authority, file))
+                    }
+                }
+            }
+        }
+        return result
     }
 }

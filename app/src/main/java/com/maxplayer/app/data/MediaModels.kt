@@ -22,7 +22,10 @@ data class AudioItem(
     val artist: String,
     val album: String,
     val folderName: String,
-    val durationMs: Long
+    val durationMs: Long,
+    val albumId: Long = 0L,
+    val sizeBytes: Long = 0L,
+    val dateAddedSec: Long = 0L
 )
 
 data class UserPlaylist(

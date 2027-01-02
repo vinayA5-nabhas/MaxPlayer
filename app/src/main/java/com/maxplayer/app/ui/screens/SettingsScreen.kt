@@ -40,6 +40,7 @@ fun SettingsScreen(
     onUpdateSettings: (AppSettings) -> Unit,
     onRescanMedia: () -> Unit,
     onOpenAllFilesSettings: () -> Unit,
+    onRequestRuntimePermissions: () -> Unit,
     onOpenEqualizer: () -> Unit,
     onOpenPrivacy: () -> Unit,
     onOpenNetworkStream: (String) -> Unit,
@@ -202,6 +203,14 @@ fun SettingsScreen(
                         subtitle = "Show Recent videos folder and watch progress bars",
                         checked = settings.showHistory,
                         onCheckedChange = { onUpdateSettings(settings.copy(showHistory = it)) }
+                    )
+                }
+                item {
+                    ListItem(
+                        headlineContent = { Text("Media & notification permissions") },
+                        supportingContent = { Text("Request Photos & videos, Music & audio, and Notifications") },
+                        leadingContent = { Icon(Icons.Default.NotificationsActive, null, tint = MaxGreen) },
+                        modifier = Modifier.clickable { onRequestRuntimePermissions() }
                     )
                 }
                 item {
