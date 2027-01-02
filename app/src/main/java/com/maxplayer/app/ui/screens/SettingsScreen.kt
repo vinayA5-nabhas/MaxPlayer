@@ -117,7 +117,7 @@ fun SettingsScreen(
                     MaxSettingGroup {
                         MaxSettingRow(
                             title = "Equalizer",
-                            subtitle = if (settings.eqEnabled) "On • ${settings.eqPresetName}" else "Off • Presets, Reverb, Bass Boost",
+                            subtitle = if (settings.eqEnabled) "On • ${settings.eqPresetName}" else "Off • Profiles, Tone & Bass Boost",
                             icon = Icons.Default.Equalizer,
                             iconAccent = settings.eqEnabled,
                             onClick = onOpenEqualizer
@@ -452,7 +452,7 @@ fun SettingsScreen(
                     MaxSettingGroup {
                         MaxSettingRow(
                             title = "Equalizer",
-                            subtitle = if (settings.eqEnabled) "On • ${settings.eqPresetName}" else "Off • Presets, Reverb, Bass Boost",
+                            subtitle = if (settings.eqEnabled) "On • ${settings.eqPresetName}" else "Off • Profiles, Tone & Bass Boost",
                             icon = Icons.Default.Equalizer,
                             iconAccent = settings.eqEnabled,
                             onClick = onOpenEqualizer

@@ -203,18 +203,12 @@ enum class ReverbPresetOption(val label: String, val androidPreset: Short) {
 object EqPresetCatalog {
     val defaultFrequencies: List<String> = listOf("60Hz", "230Hz", "910Hz", "3.6kHz", "14kHz")
 
-    // Levels in millibels (100 mB = 1 dB), matching standard 5-band Android Equalizer
+    // Curated modern sound profiles in millibels (100 mB = 1 dB) for Android's 5-band Equalizer
     val builtInPresets: List<EqPreset> = listOf(
-        EqPreset("Normal", listOf(300, 0, 0, 0, 300)),
-        EqPreset("Classical", listOf(500, 300, -200, 400, 400)),
-        EqPreset("Dance", listOf(600, 0, 200, 400, 100)),
         EqPreset("Flat", listOf(0, 0, 0, 0, 0)),
-        EqPreset("Folk", listOf(300, 0, 0, 200, -100)),
-        EqPreset("Heavy Metal", listOf(400, 100, 900, 300, 0)),
-        EqPreset("Hip Hop", listOf(500, 300, 0, 100, 300)),
-        EqPreset("Jazz", listOf(400, 200, -200, 200, 500)),
-        EqPreset("Pop", listOf(-100, 200, 500, 100, -200)),
-        EqPreset("Rock", listOf(500, 300, -100, 300, 500)),
-        EqPreset("Vocal", listOf(-200, 0, 400, 300, 100))
+        EqPreset("Cinema", listOf(400, 200, 100, 200, 300)),
+        EqPreset("Vocal", listOf(-100, 100, 500, 300, 0)),
+        EqPreset("Bass", listOf(700, 400, 0, 0, 100)),
+        EqPreset("Pop", listOf(-100, 200, 400, 200, -100))
     )
 }

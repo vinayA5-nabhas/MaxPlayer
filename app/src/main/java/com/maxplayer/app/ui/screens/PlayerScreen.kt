@@ -1040,16 +1040,19 @@ fun PlayerScreen(
     ) {
         // Resolution-adaptive breakpoints (automatically adapts across all phones, foldables, tablets & orientations)
         val screenWidth = maxWidth
+        val screenHeight = maxHeight
         val isWide = screenWidth >= 560.dp
+        val isShortLandscape = screenHeight < 500.dp
         val isCompactPhone = screenWidth < 400.dp
         val horizontalMargin = when {
             screenWidth >= 800.dp -> 24.dp
             isWide -> 16.dp
             else -> 8.dp
         }
-        val topActionSize = if (isCompactPhone) 36.dp else 40.dp
+        val topActionSize = if (isCompactPhone || isShortLandscape) 36.dp else 40.dp
         val opticalEdgeInset = (topActionSize - 22.dp) / 2
         val quickButtonSize = when {
+            isShortLandscape -> 36.dp
             screenWidth >= 800.dp -> 44.dp
             isWide -> 40.dp
             isCompactPhone -> 38.dp
@@ -1237,30 +1240,59 @@ fun PlayerScreen(
             }
         }
 
-        // Visual Gesture HUD: Left-side Brightness bar, Right-side Volume bar, or Center Seek pill
+        // Visual Gesture HUD:
+        // - Landscape (short height): sleek fixed-size horizontal pill centered in the open middle lane (zero tray overlap)
+        // - Portrait: fixed-size vertical pill on left (brightness) or right (volume) — never resizes while adjusting
         if (gestureHud.kind != GestureHudKind.NONE && !isInPipMode) {
             when (gestureHud.kind) {
                 GestureHudKind.BRIGHTNESS -> {
-                    VerticalGestureBarHud(
-                        icon = Icons.Default.BrightnessHigh,
-                        progress = gestureHud.progress,
-                        label = gestureHud.label,
-                        modifier = Modifier
-                            .align(Alignment.CenterStart)
-                            .safeDrawingPadding()
-                            .padding(start = horizontalMargin + 8.dp)
-                    )
+                    if (isShortLandscape) {
+                        HorizontalGestureBarHud(
+                            icon = Icons.Default.BrightnessHigh,
+                            progress = gestureHud.progress,
+                            label = gestureHud.label,
+                            modifier = Modifier
+                                .align(Alignment.Center)
+                                .offset(y = (-10).dp)
+                        )
+                    } else {
+                        VerticalGestureBarHud(
+                            icon = Icons.Default.BrightnessHigh,
+                            progress = gestureHud.progress,
+                            label = gestureHud.label,
+                            modifier = Modifier
+                                .align(Alignment.CenterStart)
+                                .safeDrawingPadding()
+                                .padding(start = horizontalMargin + 8.dp)
+                        )
+                    }
                 }
                 GestureHudKind.VOLUME -> {
-                    VerticalGestureBarHud(
-                        icon = if (gestureHud.progress <= 0.01f) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
-                        progress = gestureHud.progress,
-                        label = gestureHud.label,
-                        modifier = Modifier
-                            .align(Alignment.CenterEnd)
-                            .safeDrawingPadding()
-                            .padding(end = horizontalMargin + 8.dp)
-                    )
+                    val volIcon = if (gestureHud.progress <= 0.01f) {
+                        Icons.AutoMirrored.Filled.VolumeOff
+                    } else {
+                        Icons.AutoMirrored.Filled.VolumeUp
+                    }
+                    if (isShortLandscape) {
+                        HorizontalGestureBarHud(
+                            icon = volIcon,
+                            progress = gestureHud.progress,
+                            label = gestureHud.label,
+                            modifier = Modifier
+                                .align(Alignment.Center)
+                                .offset(y = (-10).dp)
+                        )
+                    } else {
+                        VerticalGestureBarHud(
+                            icon = volIcon,
+                            progress = gestureHud.progress,
+                            label = gestureHud.label,
+                            modifier = Modifier
+                                .align(Alignment.CenterEnd)
+                                .safeDrawingPadding()
+                                .padding(end = horizontalMargin + 8.dp)
+                        )
+                    }
                 }
                 GestureHudKind.SEEK -> {
                     Surface(
@@ -1526,7 +1558,7 @@ fun PlayerScreen(
                                 )
                             )
                             .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
-                            .padding(horizontal = horizontalMargin, vertical = 6.dp)
+                            .padding(horizontal = horizontalMargin, vertical = if (isShortLandscape) 2.dp else 6.dp)
                     ) {
                         // Slim Status Bar Strip aligned cleanly to the optical left/right rails
                         if (settings.showStatusBarInPlayback) {
@@ -1812,7 +1844,7 @@ fun PlayerScreen(
                                 )
                             )
                             .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
-                            .padding(horizontal = horizontalMargin, vertical = 10.dp)
+                            .padding(horizontal = horizontalMargin, vertical = if (isShortLandscape) 4.dp else 10.dp)
                     ) {
                         val displayPos = if (isScrubbing) scrubPositionMs else positionMs
 
@@ -1870,7 +1902,7 @@ fun PlayerScreen(
                             )
                         }
 
-                        Spacer(Modifier.height(10.dp))
+                        Spacer(Modifier.height(if (isShortLandscape) 4.dp else 10.dp))
 
                         // Seekbar Row aligned strictly to the left/right optical rails
                         Row(
@@ -2650,27 +2682,32 @@ private fun VerticalGestureBarHud(
     modifier: Modifier = Modifier
 ) {
     Surface(
-        color = Color.Black.copy(alpha = 0.72f),
+        color = Color(0xD9101417),
         shape = RoundedCornerShape(24.dp),
+        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.12f)),
         modifier = modifier
+            .width(48.dp)
+            .height(176.dp)
     ) {
         Column(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 14.dp),
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(vertical = 12.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            verticalArrangement = Arrangement.SpaceBetween
         ) {
             Icon(
                 imageVector = icon,
                 contentDescription = null,
                 tint = MaxGreen,
-                modifier = Modifier.size(20.dp)
+                modifier = Modifier.size(19.dp)
             )
             Box(
                 modifier = Modifier
                     .width(6.dp)
-                    .height(110.dp)
+                    .height(104.dp)
                     .clip(RoundedCornerShape(3.dp))
-                    .background(Color.White.copy(alpha = 0.25f)),
+                    .background(Color.White.copy(alpha = 0.22f)),
                 contentAlignment = Alignment.BottomCenter
             ) {
                 Box(
@@ -2685,7 +2722,69 @@ private fun VerticalGestureBarHud(
                 text = label,
                 color = Color.White,
                 fontSize = 11.sp,
-                fontWeight = FontWeight.SemiBold
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                textAlign = TextAlign.Center,
+                style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum"),
+                modifier = Modifier.width(38.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun HorizontalGestureBarHud(
+    icon: ImageVector,
+    progress: Float,
+    label: String,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        color = Color(0xD9101417),
+        shape = RoundedCornerShape(22.dp),
+        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.12f)),
+        modifier = modifier
+            .width(214.dp)
+            .height(42.dp)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = MaxGreen,
+                modifier = Modifier.size(18.dp)
+            )
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .height(5.dp)
+                    .clip(RoundedCornerShape(3.dp))
+                    .background(Color.White.copy(alpha = 0.22f)),
+                contentAlignment = Alignment.CenterStart
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(progress.coerceIn(0f, 1f))
+                        .fillMaxHeight()
+                        .clip(RoundedCornerShape(3.dp))
+                        .background(MaxGreen)
+                )
+            }
+            Text(
+                text = label,
+                color = Color.White,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                textAlign = TextAlign.End,
+                style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum"),
+                modifier = Modifier.width(34.dp)
             )
         }
     }
