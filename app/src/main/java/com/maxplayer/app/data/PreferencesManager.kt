@@ -157,7 +157,10 @@ class PreferencesManager(context: Context) {
     fun savePlaybackPosition(uriString: String, positionMs: Long, durationMs: Long) {
         if (durationMs <= 0L) return
         val stored = if (positionMs > (durationMs * 0.96).toLong()) 0L else positionMs
-        historyPrefs.edit().putLong("pos_$uriString", stored).apply()
+        historyPrefs.edit()
+            .putLong("pos_$uriString", stored)
+            .putLong("dur_$uriString", durationMs)
+            .apply()
     }
 
     fun getPlaybackPosition(uriString: String): Long {
@@ -168,6 +171,12 @@ class PreferencesManager(context: Context) {
         return historyPrefs.all.entries
             .filter { it.key.startsWith("pos_") && it.value is Long }
             .associate { it.key.removePrefix("pos_") to (it.value as Long) }
+    }
+
+    fun getAllDurations(): Map<String, Long> {
+        return historyPrefs.all.entries
+            .filter { it.key.startsWith("dur_") && it.value is Long }
+            .associate { it.key.removePrefix("dur_") to (it.value as Long) }
     }
 
     fun loadPlaylists(): List<UserPlaylist> {

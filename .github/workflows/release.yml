@@ -113,24 +113,33 @@ jobs:
           sha256sum *.apk > SHA256SUMS.txt
           ls -lh
 
+      - name: Build User-Friendly Release Notes
+        run: |
+          {
+            if [ -f RELEASE_NOTES.md ]; then
+              cat RELEASE_NOTES.md
+              echo ""
+            fi
+            echo "### Downloads for Max Player ${TAG_NAME}"
+            echo "- **Signing:** ${SIGNING_STATUS}"
+            echo "- **Certificate SHA-256:** \`${CERT_SHA256}\`"
+            echo ""
+            echo "Choose the APK that matches your Android device:"
+            echo "- **\`arm64-v8a\`** — Recommended for most modern Android phones (smallest size)"
+            echo "- **\`armeabi-v7a\`** — Older 32-bit Android devices"
+            echo "- **\`x86_64\`** — Android tablets, Chromebooks, and emulators"
+            echo "- **\`universal\`** — Works on every Android device (larger file size)"
+            echo ""
+            echo "Verify download integrity with \`SHA256SUMS.txt\`."
+          } > release-notes-final.md
+
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ env.TAG_NAME }}
           name: "Max Player ${{ env.TAG_NAME }}"
-          generate_release_notes: true
-          body: |
-            ### Downloads for Max Player ${{ env.TAG_NAME }}
-            - **Signing:** ${{ env.SIGNING_STATUS }}
-            - **Certificate SHA-256:** `${{ env.CERT_SHA256 }}`
-
-            Choose the APK that matches your Android device architecture:
-            - **`arm64-v8a`** — Recommended for almost all modern Android phones (smallest size)
-            - **`armeabi-v7a`** — Older 32-bit Android devices
-            - **`x86_64`** — Android tablets, Chromebooks, and emulators
-            - **`universal`** — Works on every Android device (larger file size)
-
-            Verify APK integrity with `SHA256SUMS.txt`.
+          generate_release_notes: false
+          body_path: release-notes-final.md
           files: |
             release-apks/*.apk
             release-apks/SHA256SUMS.txt

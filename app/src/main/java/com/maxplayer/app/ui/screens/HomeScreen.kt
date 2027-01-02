@@ -79,6 +79,7 @@ fun HomeScreen(
     audios: List<AudioItem>,
     playlists: List<UserPlaylist>,
     positions: Map<String, Long>,
+    savedDurations: Map<String, Long>,
     firstSeenMap: Map<String, Long>,
     playedUris: Set<String>,
     navState: HomeNavState,
@@ -296,7 +297,8 @@ fun HomeScreen(
             audios = audios,
             playlists = playlists,
             positions = positions,
-            showHistory = settings.showHistory,
+            savedDurations = savedDurations,
+            showPlayedProgress = settings.showFieldProgress,
             onClose = {
                 showSearch = false
                 searchQuery = ""
@@ -708,6 +710,7 @@ fun HomeScreen(
                                 libraryVideos = libraryVideos,
                                 privateVideos = privateVideos,
                                 positions = positions,
+                                savedDurations = savedDurations,
                                 firstSeenMap = firstSeenMap,
                                 playedUris = playedUris,
                                 settings = settings,
@@ -1316,7 +1319,8 @@ private fun SearchScreen(
     audios: List<AudioItem>,
     playlists: List<UserPlaylist>,
     positions: Map<String, Long>,
-    showHistory: Boolean,
+    savedDurations: Map<String, Long>,
+    showPlayedProgress: Boolean,
     onClose: () -> Unit,
     onOpenVideo: (VideoItem, List<VideoItem>) -> Unit,
     onOpenAudio: (AudioItem) -> Unit,
@@ -1498,9 +1502,10 @@ private fun SearchScreen(
                         LazyColumn(modifier = Modifier.fillMaxSize()) {
                             items(matchingVideos, key = { it.uri.toString() }) { video ->
                                 val uriStr = video.uri.toString()
-                                val watchedMs = if (showHistory) positions[uriStr] ?: 0L else 0L
-                                val progress = if (video.durationMs > 0L && watchedMs > 0L) {
-                                    (watchedMs.toFloat() / video.durationMs.toFloat()).coerceIn(0f, 1f)
+                                val watchedMs = if (showPlayedProgress) positions[uriStr] ?: 0L else 0L
+                                val effectiveDur = if (video.durationMs > 0L) video.durationMs else savedDurations[uriStr] ?: 0L
+                                val progress = if (effectiveDur > 0L && watchedMs > 0L) {
+                                    (watchedMs.toFloat() / effectiveDur.toFloat()).coerceIn(0f, 1f)
                                 } else 0f
 
                                 Column(modifier = Modifier.clickable { onOpenVideo(video, matchingVideos) }) {
@@ -1512,11 +1517,10 @@ private fun SearchScreen(
                                         leadingContent = {
                                             VideoThumbnail(
                                                 uri = video.uri,
-                                                durationMs = video.durationMs,
+                                                durationMs = effectiveDur,
                                                 progress = progress,
-                                                modifier = Modifier
-                                                    .width(88.dp)
-                                                    .height(52.dp)
+                                                modifier = Modifier.width(88.dp),
+                                                thumbnailHeight = 50.dp
                                             )
                                         },
                                         trailingContent = {
@@ -1525,16 +1529,7 @@ private fun SearchScreen(
                                             }
                                         }
                                     )
-                                    if (progress > 0f) {
-                                        LinearProgressIndicator(
-                                            progress = { progress },
-                                            color = MaxGreen,
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .padding(horizontal = 16.dp)
-                                                .height(2.dp)
-                                        )
-                                    }
+
                                 }
                             }
                         }
@@ -1577,6 +1572,7 @@ private fun VideoTab(
     libraryVideos: List<VideoItem>,
     privateVideos: List<VideoItem>,
     positions: Map<String, Long>,
+    savedDurations: Map<String, Long>,
     firstSeenMap: Map<String, Long>,
     playedUris: Set<String>,
     settings: AppSettings,
@@ -1696,9 +1692,10 @@ private fun VideoTab(
                     items(list, key = { it.uri.toString() }) { video ->
                         val uriStr = video.uri.toString()
                         val isSelected = uriStr in selectedUris
-                        val watchedMs = if (showHistory) positions[uriStr] ?: 0L else 0L
-                        val progress = if (video.durationMs > 0L && watchedMs > 0L) {
-                            (watchedMs.toFloat() / video.durationMs.toFloat()).coerceIn(0f, 1f)
+                        val watchedMs = if (settings.showFieldProgress) positions[uriStr] ?: 0L else 0L
+                        val effectiveDur = if (video.durationMs > 0L) video.durationMs else savedDurations[uriStr] ?: 0L
+                        val progress = if (effectiveDur > 0L && watchedMs > 0L) {
+                            (watchedMs.toFloat() / effectiveDur.toFloat()).coerceIn(0f, 1f)
                         } else 0f
                         val firstSeen = firstSeenMap[uriStr] ?: nowMs
                         val isNew = (uriStr !in playedUris) && ((nowMs - firstSeen) < fortyEightHoursMs)
@@ -1723,11 +1720,10 @@ private fun VideoTab(
                                     // Real video frame thumbnail with duration overlay & resume progress bar
                                     VideoThumbnail(
                                         uri = video.uri,
-                                        durationMs = if (settings.showFieldDuration) video.durationMs else 0L,
+                                        durationMs = if (settings.showFieldDuration) effectiveDur else 0L,
                                         progress = if (settings.showFieldProgress) progress else 0f,
-                                        modifier = Modifier
-                                            .width(116.dp)
-                                            .height(68.dp)
+                                        modifier = Modifier.width(116.dp),
+                                        thumbnailHeight = 66.dp
                                     )
                                     Spacer(Modifier.width(12.dp))
                                 }
@@ -2127,7 +2123,8 @@ private fun VideoThumbnail(
     uri: Uri,
     durationMs: Long,
     progress: Float,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    thumbnailHeight: androidx.compose.ui.unit.Dp = 66.dp
 ) {
     val context = LocalContext.current
     val key = uri.toString()
@@ -2148,60 +2145,67 @@ private fun VideoThumbnail(
         }
     }
 
-    Box(
-        modifier = modifier
-            .clip(RoundedCornerShape(6.dp))
-            .background(Color(0xFF1E1E1E))
-    ) {
-        val bmp = bitmap
-        if (bmp != null) {
-            Image(
-                bitmap = bmp.asImageBitmap(),
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize()
-            )
-        } else {
-            Icon(
-                imageVector = Icons.Default.Movie,
-                contentDescription = null,
-                tint = Color.White.copy(alpha = 0.25f),
-                modifier = Modifier
-                    .size(28.dp)
-                    .align(Alignment.Center)
-            )
-        }
-
-        if (durationMs > 0L) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(4.dp)
-                    .clip(RoundedCornerShape(4.dp))
-                    .background(Color.Black.copy(alpha = 0.72f))
-                    .padding(horizontal = 5.dp, vertical = 1.dp)
-            ) {
-                Text(
-                    text = MediaRepository.formatDuration(durationMs),
-                    color = Color.White,
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.Medium
+    Column(modifier = modifier) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(thumbnailHeight)
+                .clip(RoundedCornerShape(6.dp))
+                .background(Color(0xFF1E1E1E))
+        ) {
+            val bmp = bitmap
+            if (bmp != null) {
+                Image(
+                    bitmap = bmp.asImageBitmap(),
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
                 )
+            } else {
+                Icon(
+                    imageVector = Icons.Default.Movie,
+                    contentDescription = null,
+                    tint = Color.White.copy(alpha = 0.25f),
+                    modifier = Modifier
+                        .size(28.dp)
+                        .align(Alignment.Center)
+                )
+            }
+
+            if (durationMs > 0L) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(4.dp)
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(Color.Black.copy(alpha = 0.72f))
+                        .padding(horizontal = 5.dp, vertical = 1.dp)
+                ) {
+                    Text(
+                        text = MediaRepository.formatDuration(durationMs),
+                        color = Color.White,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                }
             }
         }
 
+        // Played progress bar placed cleanly directly underneath the thumbnail
         if (progress > 0f) {
+            Spacer(Modifier.height(4.dp))
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(3.5.dp)
-                    .align(Alignment.BottomCenter)
-                    .background(Color.Black.copy(alpha = 0.55f))
+                    .clip(RoundedCornerShape(2.dp))
+                    .background(Color.White.copy(alpha = 0.22f))
             ) {
                 Box(
                     modifier = Modifier
-                        .fillMaxWidth(progress.coerceIn(0.03f, 1f))
+                        .fillMaxWidth(progress.coerceIn(0.04f, 1f))
                         .fillMaxHeight()
+                        .clip(RoundedCornerShape(2.dp))
                         .background(MaxGreen)
                 )
             }

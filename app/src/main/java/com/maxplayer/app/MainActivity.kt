@@ -215,6 +215,7 @@ class MainActivity : ComponentActivity() {
             var settings by remember { mutableStateOf(prefsManager.loadSettings()) }
             var playlists by remember { mutableStateOf(prefsManager.loadPlaylists()) }
             var positions by remember { mutableStateOf(prefsManager.getAllPositions()) }
+            var savedDurations by remember { mutableStateOf(prefsManager.getAllDurations()) }
             var firstSeenMap by remember { mutableStateOf<Map<String, Long>>(emptyMap()) }
             var playedUris by remember { mutableStateOf(prefsManager.getPlayedUris()) }
             var homeNavState by remember {
@@ -300,6 +301,7 @@ class MainActivity : ComponentActivity() {
                             videos = scannedVideos
                             audios = scannedAudios
                             positions = prefsManager.getAllPositions()
+                            savedDurations = prefsManager.getAllDurations()
                             firstSeenMap = prefsManager.recordAndGetFirstSeenMap(scannedVideos.map { it.uri.toString() })
                             playedUris = prefsManager.getPlayedUris()
 
@@ -396,6 +398,7 @@ class MainActivity : ComponentActivity() {
                             onSavePosition = { uriStr, pos, dur ->
                                 prefsManager.savePlaybackPosition(uriStr, pos, dur)
                                 positions = prefsManager.getAllPositions()
+                                savedDurations = prefsManager.getAllDurations()
                             },
                             onUpdateSettings = { updated ->
                                 settings = updated
@@ -407,6 +410,7 @@ class MainActivity : ComponentActivity() {
                             onClose = {
                                 activeQueue = null
                                 positions = prefsManager.getAllPositions()
+                                savedDurations = prefsManager.getAllDurations()
                             }
                         )
                     }
@@ -455,6 +459,7 @@ class MainActivity : ComponentActivity() {
                             audios = audios,
                             playlists = playlists,
                             positions = positions,
+                            savedDurations = savedDurations,
                             firstSeenMap = firstSeenMap,
                             playedUris = playedUris,
                             navState = homeNavState,

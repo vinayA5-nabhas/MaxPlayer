@@ -54,6 +54,7 @@ import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Subtitles
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -1240,7 +1241,7 @@ fun PlayerScreen(
             }
         }
 
-        // Auto-hiding Lock Button Overlay (disappears after 3s, single tap brings it back)
+        // Auto-hiding Lock Buttons Overlay (displayed at both Top-Right and Bottom-Left, same icon, no green tint)
         AnimatedVisibility(
             visible = isLocked && controlsVisible && !isInPipMode,
             enter = fadeIn(),
@@ -1251,20 +1252,36 @@ fun PlayerScreen(
                 modifier = Modifier
                     .fillMaxSize()
                     .safeDrawingPadding()
-                    .padding(horizontal = horizontalMargin, vertical = 16.dp)
+                    .padding(horizontal = horizontalMargin, vertical = 14.dp)
             ) {
                 IconButton(
                     onClick = {
                         isLocked = false
                         controlsVisible = true
                     },
-                    modifier = Modifier
-                        .align(Alignment.BottomStart)
-                        .size(46.dp)
-                        .background(Color.Black.copy(alpha = 0.65f), CircleShape)
-                        .border(1.dp, Color.White.copy(alpha = 0.28f), CircleShape)
+                    modifier = Modifier.align(Alignment.TopEnd)
                 ) {
-                    Icon(Icons.Default.Lock, contentDescription = "Unlock", tint = MaxGreen)
+                    Icon(
+                        imageVector = Icons.Outlined.Lock,
+                        contentDescription = "Unlock",
+                        tint = Color.White,
+                        modifier = Modifier.size(24.dp)
+                    )
+                }
+
+                IconButton(
+                    onClick = {
+                        isLocked = false
+                        controlsVisible = true
+                    },
+                    modifier = Modifier.align(Alignment.BottomStart)
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Lock,
+                        contentDescription = "Unlock",
+                        tint = Color.White,
+                        modifier = Modifier.size(24.dp)
+                    )
                 }
             }
         }
@@ -1411,6 +1428,13 @@ fun PlayerScreen(
                                         onClick = { showQueueDialog = true }
                                     )
                                 }
+
+                                TopHeaderIcon(
+                                    icon = Icons.Outlined.Lock,
+                                    contentDescription = "Lock",
+                                    size = topActionSize,
+                                    onClick = { isLocked = true; controlsVisible = true }
+                                )
 
                                 Box {
                                     TopHeaderIcon(
@@ -1747,7 +1771,7 @@ fun PlayerScreen(
                             ) {
                                 IconButton(onClick = { isLocked = true; controlsVisible = true }) {
                                     Icon(
-                                        Icons.Default.LockOpen,
+                                        Icons.Outlined.Lock,
                                         contentDescription = "Lock",
                                         tint = Color.White,
                                         modifier = Modifier.size(24.dp)
