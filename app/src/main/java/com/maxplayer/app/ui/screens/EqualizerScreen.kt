@@ -34,6 +34,7 @@ import com.maxplayer.app.data.AppSettings
 import com.maxplayer.app.data.EqPreset
 import com.maxplayer.app.data.EqPresetCatalog
 import com.maxplayer.app.data.ReverbPresetOption
+import com.maxplayer.app.ui.components.*
 import com.maxplayer.app.ui.theme.MaxGreen
 import kotlin.math.roundToInt
 
@@ -381,21 +382,18 @@ fun EqualizerPanel(
     // Save New Custom Preset Dialog (+ button)
     if (showAddPresetDialog) {
         var presetName by remember { mutableStateOf("") }
-        AlertDialog(
+        MaxDialog(
+            title = "Save Preset",
+            subtitle = "Save your current 5-band curve for quick recall",
             onDismissRequest = { showAddPresetDialog = false },
-            title = { Text("Save Equalizer Preset") },
-            text = {
-                OutlinedTextField(
-                    value = presetName,
-                    onValueChange = { presetName = it },
-                    label = { Text("Preset name (e.g. Bass Cinema)") },
-                    singleLine = true
-                )
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    val trimmed = presetName.trim()
-                    if (trimmed.isNotEmpty() && trimmed != "Custom") {
+            footer = {
+                MaxDialogSecondaryButton("Cancel") { showAddPresetDialog = false }
+                Spacer(Modifier.width(8.dp))
+                MaxDialogPrimaryButton(
+                    text = "Save",
+                    enabled = presetName.trim().let { it.isNotEmpty() && !it.equals("Custom", ignoreCase = true) },
+                    onClick = {
+                        val trimmed = presetName.trim()
                         val existingFiltered = settings.eqCustomPresets.filterNot { it.name.equals(trimmed, ignoreCase = true) }
                         val newPreset = EqPreset(name = trimmed, bandsMb = settings.eqBandLevelsMb, isCustom = true)
                         onUpdateSettings(
@@ -406,37 +404,44 @@ fun EqualizerPanel(
                         )
                         showAddPresetDialog = false
                     }
-                }) { Text("Save", color = MaxGreen) }
-            },
-            dismissButton = {
-                TextButton(onClick = { showAddPresetDialog = false }) { Text("Cancel") }
+                )
             }
-        )
+        ) {
+            MaxTextField(
+                value = presetName,
+                onValueChange = { presetName = it },
+                label = "Preset name",
+                placeholder = "e.g. Bass Cinema"
+            )
+        }
     }
 
     // Delete Custom Preset Confirmation (long-press custom chip)
     presetToDelete?.let { preset ->
-        AlertDialog(
+        MaxDialog(
+            title = "Delete Preset",
+            subtitle = "Remove custom preset \"${preset.name}\"?",
             onDismissRequest = { presetToDelete = null },
-            title = { Text("Delete Preset?") },
-            text = { Text("Remove custom preset \"${preset.name}\"?") },
-            confirmButton = {
-                TextButton(onClick = {
-                    val remaining = settings.eqCustomPresets.filterNot { it.name == preset.name }
-                    val nextName = if (settings.eqPresetName == preset.name) "Custom" else settings.eqPresetName
-                    onUpdateSettings(
-                        settings.copy(
-                            eqPresetName = nextName,
-                            eqCustomPresets = remaining
+            footer = {
+                MaxDialogSecondaryButton("Cancel") { presetToDelete = null }
+                Spacer(Modifier.width(8.dp))
+                MaxDialogPrimaryButton(
+                    text = "Delete",
+                    destructive = true,
+                    onClick = {
+                        val remaining = settings.eqCustomPresets.filterNot { it.name == preset.name }
+                        val nextName = if (settings.eqPresetName == preset.name) "Custom" else settings.eqPresetName
+                        onUpdateSettings(
+                            settings.copy(
+                                eqPresetName = nextName,
+                                eqCustomPresets = remaining
+                            )
                         )
-                    )
-                    presetToDelete = null
-                }) { Text("Delete", color = MaterialTheme.colorScheme.error) }
-            },
-            dismissButton = {
-                TextButton(onClick = { presetToDelete = null }) { Text("Cancel") }
+                        presetToDelete = null
+                    }
+                )
             }
-        )
+        ) { }
     }
 }
 

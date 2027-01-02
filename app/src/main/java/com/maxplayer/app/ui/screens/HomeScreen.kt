@@ -49,7 +49,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.TextStyle
@@ -64,11 +63,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.media3.common.Player
 import com.maxplayer.app.data.*
-import com.maxplayer.app.ui.components.AudioArtworkBox
-import com.maxplayer.app.ui.components.SharedAudioArtCache
-import com.maxplayer.app.ui.components.SharedThumbnailCache
-import com.maxplayer.app.ui.components.SharedThumbnailDispatcher
-import com.maxplayer.app.ui.components.loadVideoThumbnailFrame
+import com.maxplayer.app.ui.components.*
 import com.maxplayer.app.ui.theme.MaxGreen
 import java.io.File
 import java.text.SimpleDateFormat
@@ -1128,65 +1123,55 @@ fun HomeScreen(
         }
     }
 
-    // Network Stream Dialog
+    // Network Stream Dialog (unified MaxDialog)
     if (showStreamDialog) {
         var url by remember { mutableStateOf("") }
-        AlertDialog(
+        MaxDialog(
+            title = "Network Stream",
+            subtitle = "Play HTTP, HLS (.m3u8), DASH, or direct MKV link",
+            icon = Icons.Default.RssFeed,
+            iconTint = MaxGreen,
             onDismissRequest = { showStreamDialog = false },
-            title = { Text("Network Stream") },
-            text = {
-                OutlinedTextField(
-                    value = url,
-                    onValueChange = { url = it },
-                    label = { Text("HTTP / HLS (.m3u8) / DASH / MKV URL") },
-                    singleLine = true
-                )
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    if (url.isNotBlank()) {
+            footer = {
+                MaxDialogSecondaryButton("Cancel") { showStreamDialog = false }
+                Spacer(Modifier.width(8.dp))
+                MaxDialogPrimaryButton(
+                    text = "Play",
+                    enabled = url.isNotBlank(),
+                    onClick = {
                         showStreamDialog = false
                         onOpenNetworkStream(url.trim())
                     }
-                }) { Text("Play") }
-            },
-            dismissButton = {
-                TextButton(onClick = { showStreamDialog = false }) { Text("Cancel") }
+                )
             }
-        )
+        ) {
+            MaxTextField(
+                value = url,
+                onValueChange = { url = it },
+                label = "Stream URL",
+                placeholder = "https://example.com/stream.m3u8"
+            )
+        }
     }
 
-    // Direct Video Downloader Dialog (Android DownloadManager)
+    // Direct Video Downloader Dialog (unified MaxDialog)
     if (showDownloaderDialog) {
         var url by remember { mutableStateOf("") }
         var fileName by remember { mutableStateOf("") }
-        AlertDialog(
+        MaxDialog(
+            title = "Video Downloader",
+            subtitle = "Save a direct MP4, MKV, or WebM link to Movies/MaxPlayer",
+            icon = Icons.Default.Download,
+            iconTint = MaxGreen,
             onDismissRequest = { showDownloaderDialog = false },
-            title = { Text("Direct Video Downloader") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        "Enter a direct MP4 / MKV / WebM video link to save it to Movies/MaxPlayer.",
-                        style = MaterialTheme.typography.bodySmall
-                    )
-                    OutlinedTextField(
-                        value = url,
-                        onValueChange = { url = it },
-                        label = { Text("Direct Video URL (https://...)") },
-                        singleLine = true
-                    )
-                    OutlinedTextField(
-                        value = fileName,
-                        onValueChange = { fileName = it },
-                        label = { Text("File name (optional, e.g. clip.mp4)") },
-                        singleLine = true
-                    )
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    val trimmed = url.trim()
-                    if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
+            footer = {
+                MaxDialogSecondaryButton("Cancel") { showDownloaderDialog = false }
+                Spacer(Modifier.width(8.dp))
+                MaxDialogPrimaryButton(
+                    text = "Download",
+                    enabled = url.trim().let { it.startsWith("http://") || it.startsWith("https://") },
+                    onClick = {
+                        val trimmed = url.trim()
                         runCatching {
                             val uri = Uri.parse(trimmed)
                             val name = fileName.trim().ifBlank {
@@ -1204,129 +1189,141 @@ fun HomeScreen(
                             Toast.makeText(context, "Download failed: ${it.message}", Toast.LENGTH_SHORT).show()
                         }
                         showDownloaderDialog = false
-                    } else {
-                        Toast.makeText(context, "Enter a valid http:// or https:// URL", Toast.LENGTH_SHORT).show()
                     }
-                }) { Text("Download") }
-            },
-            dismissButton = {
-                TextButton(onClick = { showDownloaderDialog = false }) { Text("Cancel") }
+                )
             }
-        )
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                MaxTextField(
+                    value = url,
+                    onValueChange = { url = it },
+                    label = "Video URL",
+                    placeholder = "https://example.com/video.mp4"
+                )
+                MaxTextField(
+                    value = fileName,
+                    onValueChange = { fileName = it },
+                    label = "File name (optional)",
+                    placeholder = "clip.mp4"
+                )
+            }
+        }
     }
 
-    // Privacy Vault PIN Dialog
+    // Privacy Vault PIN Dialog (unified MaxDialog)
     if (showPinDialog) {
         val isSettingPin = settings.privacyPinHash.isBlank()
         var pinInput by remember { mutableStateOf("") }
         var pinError by remember { mutableStateOf<String?>(null) }
 
-        AlertDialog(
+        MaxDialog(
+            title = if (isSettingPin) "Set Privacy PIN" else "Unlock Privacy Vault",
+            subtitle = if (isSettingPin) "Create a 4-digit PIN to protect your private videos"
+            else "Enter your 4-digit PIN to continue",
+            icon = Icons.Default.Lock,
+            iconTint = MaxGreen,
             onDismissRequest = { showPinDialog = false },
-            title = { Text(if (isSettingPin) "Set Privacy PIN" else "Unlock Privacy Vault") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        if (isSettingPin) "Create a 4-digit PIN to protect private videos."
-                        else "Enter your 4-digit Privacy PIN.",
-                        style = MaterialTheme.typography.bodySmall
-                    )
-                    OutlinedTextField(
-                        value = pinInput,
-                        onValueChange = { if (it.length <= 4 && it.all(Char::isDigit)) pinInput = it },
-                        label = { Text("4-digit PIN") },
-                        visualTransformation = PasswordVisualTransformation(),
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
-                        singleLine = true
-                    )
-                    pinError?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    if (pinInput.length < 4) {
-                        pinError = "PIN must be 4 digits."
-                    } else if (isSettingPin) {
-                        onUpdateSettings(settings.copy(privacyPinHash = onHashPin(pinInput)))
-                        showPinDialog = false
-                        setVideoViewMode(VideoViewMode.PRIVACY)
-                    } else if (onHashPin(pinInput) == settings.privacyPinHash) {
-                        showPinDialog = false
-                        setVideoViewMode(VideoViewMode.PRIVACY)
-                    } else {
-                        pinError = "Incorrect PIN. Try again."
+            footer = {
+                MaxDialogSecondaryButton("Cancel") { showPinDialog = false }
+                Spacer(Modifier.width(8.dp))
+                MaxDialogPrimaryButton(
+                    text = if (isSettingPin) "Save PIN" else "Unlock",
+                    enabled = pinInput.length == 4,
+                    onClick = {
+                        if (isSettingPin) {
+                            onUpdateSettings(settings.copy(privacyPinHash = onHashPin(pinInput)))
+                            showPinDialog = false
+                            setVideoViewMode(VideoViewMode.PRIVACY)
+                        } else if (onHashPin(pinInput) == settings.privacyPinHash) {
+                            showPinDialog = false
+                            setVideoViewMode(VideoViewMode.PRIVACY)
+                        } else {
+                            pinError = "Incorrect PIN. Try again."
+                        }
                     }
-                }) { Text(if (isSettingPin) "Save PIN" else "Unlock") }
-            },
-            dismissButton = {
-                TextButton(onClick = { showPinDialog = false }) { Text("Cancel") }
+                )
             }
-        )
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                MaxTextField(
+                    value = pinInput,
+                    onValueChange = {
+                        if (it.length <= 4 && it.all(Char::isDigit)) {
+                            pinInput = it
+                            pinError = null
+                        }
+                    },
+                    label = "4-digit PIN",
+                    placeholder = "••••",
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword)
+                )
+                pinError?.let {
+                    Text(it, color = MaterialTheme.colorScheme.error, fontSize = 12.sp)
+                }
+            }
+        }
     }
 
-    // Create Playlist Dialog
+    // Create Playlist Dialog (unified MaxDialog)
     if (showCreatePlaylistDialog) {
         var name by remember { mutableStateOf("") }
-        AlertDialog(
+        MaxDialog(
+            title = "New Playlist",
+            icon = Icons.AutoMirrored.Filled.QueueMusic,
+            iconTint = MaxGreen,
             onDismissRequest = { showCreatePlaylistDialog = false },
-            title = { Text("New Playlist") },
-            text = {
-                OutlinedTextField(
-                    value = name,
-                    onValueChange = { name = it },
-                    label = { Text("Playlist name") },
-                    singleLine = true
-                )
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    if (name.isNotBlank()) {
+            footer = {
+                MaxDialogSecondaryButton("Cancel") { showCreatePlaylistDialog = false }
+                Spacer(Modifier.width(8.dp))
+                MaxDialogPrimaryButton(
+                    text = "Create",
+                    enabled = name.isNotBlank(),
+                    onClick = {
                         onCreatePlaylist(name)
                         showCreatePlaylistDialog = false
                     }
-                }) { Text("Create") }
-            },
-            dismissButton = {
-                TextButton(onClick = { showCreatePlaylistDialog = false }) { Text("Cancel") }
+                )
             }
-        )
+        ) {
+            MaxTextField(
+                value = name,
+                onValueChange = { name = it },
+                label = "Playlist name",
+                placeholder = "e.g. Weekend Watchlist"
+            )
+        }
     }
 
-    // Add-to-Playlist Picker Dialog
+    // Add-to-Playlist Picker Dialog (unified MaxDialog)
     playlistPickerUris?.let { uris ->
-        AlertDialog(
+        MaxDialog(
+            title = "Add to Playlist",
+            icon = Icons.AutoMirrored.Filled.PlaylistAdd,
+            iconTint = MaxGreen,
             onDismissRequest = { playlistPickerUris = null },
-            title = { Text("Add to Playlist") },
-            text = {
-                LazyColumn {
-                    items(playlists, key = { it.id }) { pl ->
-                        val included = uris.all { it in pl.itemUris }
-                        ListItem(
-                            headlineContent = { Text(pl.name) },
-                            trailingContent = {
-                                Checkbox(
-                                    checked = included,
-                                    onCheckedChange = {
-                                        if (uris.size == 1) onTogglePlaylistItem(pl.id, uris.first())
-                                        else onAddItemsToPlaylist(pl.id, uris)
-                                    }
-                                )
-                            },
-                            modifier = Modifier.clickable {
-                                if (uris.size == 1) onTogglePlaylistItem(pl.id, uris.first())
-                                else onAddItemsToPlaylist(pl.id, uris)
-                            }
-                        )
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = {
+            footer = {
+                MaxDialogPrimaryButton("Done") {
                     playlistPickerUris = null
                     exitSelection()
-                }) { Text("Done") }
+                }
             }
-        )
+        ) {
+            LazyColumn(modifier = Modifier.heightIn(max = 280.dp)) {
+                items(playlists, key = { it.id }) { pl ->
+                    val included = uris.all { it in pl.itemUris }
+                    MaxSelectableRow(
+                        label = pl.name,
+                        subtitle = "${pl.itemUris.size} item${if (pl.itemUris.size == 1) "" else "s"}",
+                        selected = included,
+                        onClick = {
+                            if (uris.size == 1) onTogglePlaylistItem(pl.id, uris.first())
+                            else onAddItemsToPlaylist(pl.id, uris)
+                        }
+                    )
+                }
+            }
+        }
     }
 
     // Permanent Delete Confirmation Dialog (strictly deletes ONLY video files)
@@ -1345,23 +1342,32 @@ fun HomeScreen(
             "Permanently delete ${targets.size} selected videos (${MediaRepository.formatSize(totalBytes)}) from device storage? This cannot be undone."
         }
 
-        AlertDialog(
+        MaxDialog(
+            title = titleText,
+            icon = Icons.Default.DeleteOutline,
+            iconTint = MaterialTheme.colorScheme.error,
             onDismissRequest = { pendingDeleteTargets = null },
-            title = { Text(titleText) },
-            text = { Text(bodyText) },
-            confirmButton = {
-                TextButton(onClick = {
-                    pendingDeleteTargets = null
-                    exitSelection()
-                    onDeleteVideos(targets)
-                }) {
-                    Text("Delete Videos", color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.SemiBold)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { pendingDeleteTargets = null }) { Text("Cancel") }
+            footer = {
+                MaxDialogSecondaryButton("Cancel") { pendingDeleteTargets = null }
+                Spacer(Modifier.width(8.dp))
+                MaxDialogPrimaryButton(
+                    text = "Delete Videos",
+                    destructive = true,
+                    onClick = {
+                        pendingDeleteTargets = null
+                        exitSelection()
+                        onDeleteVideos(targets)
+                    }
+                )
             }
-        )
+        ) {
+            Text(
+                text = bodyText,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                fontSize = 13.sp,
+                lineHeight = 19.sp
+            )
+        }
     }
 
     // Properties Dialog (for 1 or multiple selected videos)
@@ -1370,37 +1376,37 @@ fun HomeScreen(
         val totalSize = remember(targets) { targets.sumOf { it.sizeBytes } }
         val totalDuration = remember(targets) { targets.sumOf { it.durationMs } }
 
-        AlertDialog(
+        MaxDialog(
+            title = "Properties",
+            icon = Icons.Default.Info,
             onDismissRequest = { propertiesVideos = null },
-            title = { Text("Properties") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (targets.size == 1) {
-                        val v = targets.first()
-                        PropertyRow("File name", v.title)
-                        PropertyRow("Folder", v.folderName)
-                        PropertyRow("Location", v.relativePath)
-                        PropertyRow("Size", MediaRepository.formatSize(v.sizeBytes))
-                        PropertyRow("Duration", MediaRepository.formatDuration(v.durationMs))
-                        if (v.width > 0 && v.height > 0) {
-                            PropertyRow("Resolution", "${v.width} × ${v.height}")
-                        }
-                        if (v.dateAddedSec > 0L) {
-                            PropertyRow("Modified", dateFormat.format(Date(v.dateAddedSec * 1000L)))
-                        }
-                    } else {
-                        val folders = targets.map { it.folderName }.distinct()
-                        PropertyRow("Selected items", "${targets.size} videos")
-                        PropertyRow("Total size", MediaRepository.formatSize(totalSize))
-                        PropertyRow("Total duration", MediaRepository.formatDuration(totalDuration))
-                        PropertyRow("Folders", folders.joinToString(", "))
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { propertiesVideos = null }) { Text("OK", color = MaxGreen) }
+            footer = {
+                MaxDialogPrimaryButton("Done") { propertiesVideos = null }
             }
-        )
+        ) {
+            Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                if (targets.size == 1) {
+                    val v = targets.first()
+                    MaxInfoRow("File name", v.title)
+                    MaxInfoRow("Folder", v.folderName)
+                    MaxInfoRow("Location", v.relativePath)
+                    MaxInfoRow("Size", MediaRepository.formatSize(v.sizeBytes))
+                    MaxInfoRow("Duration", MediaRepository.formatDuration(v.durationMs))
+                    if (v.width > 0 && v.height > 0) {
+                        MaxInfoRow("Resolution", "${v.width} × ${v.height}")
+                    }
+                    if (v.dateAddedSec > 0L) {
+                        MaxInfoRow("Modified", dateFormat.format(Date(v.dateAddedSec * 1000L)))
+                    }
+                } else {
+                    val folders = targets.map { it.folderName }.distinct()
+                    MaxInfoRow("Selected items", "${targets.size} videos")
+                    MaxInfoRow("Total size", MediaRepository.formatSize(totalSize))
+                    MaxInfoRow("Total duration", MediaRepository.formatDuration(totalDuration))
+                    MaxInfoRow("Folders", folders.joinToString(", "))
+                }
+            }
+        }
     }
 
     // Rename Video Dialog
@@ -1409,40 +1415,33 @@ fun HomeScreen(
         val initialBase = if (origExt.isNotEmpty()) target.title.substringBeforeLast('.') else target.title
         var newName by remember(target.uri) { mutableStateOf(initialBase) }
 
-        AlertDialog(
+        MaxDialog(
+            title = "Rename Video",
+            subtitle = if (origExt.isNotEmpty()) "Extension .$origExt will be kept automatically" else null,
+            icon = Icons.Default.Edit,
             onDismissRequest = { renameTargetVideo = null },
-            title = { Text("Rename video") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    OutlinedTextField(
-                        value = newName,
-                        onValueChange = { newName = it },
-                        label = { Text("New name") },
-                        singleLine = true
-                    )
-                    if (origExt.isNotEmpty()) {
-                        Text(
-                            text = "Extension .$origExt will be kept automatically",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    val trimmed = newName.trim()
-                    if (trimmed.isNotEmpty()) {
+            footer = {
+                MaxDialogSecondaryButton("Cancel") { renameTargetVideo = null }
+                Spacer(Modifier.width(8.dp))
+                MaxDialogPrimaryButton(
+                    text = "Rename",
+                    enabled = newName.trim().isNotEmpty(),
+                    onClick = {
+                        val trimmed = newName.trim()
                         renameTargetVideo = null
                         exitSelection()
                         onRenameVideo(target, trimmed)
                     }
-                }) { Text("Rename", color = MaxGreen, fontWeight = FontWeight.SemiBold) }
-            },
-            dismissButton = {
-                TextButton(onClick = { renameTargetVideo = null }) { Text("Cancel") }
+                )
             }
-        )
+        ) {
+            MaxTextField(
+                value = newName,
+                onValueChange = { newName = it },
+                label = "File name",
+                placeholder = "Enter new name"
+            )
+        }
     }
 
     // Copy / Move Destination Folder Picker Dialog
@@ -1451,57 +1450,59 @@ fun HomeScreen(
         var showCreateFolderInput by remember { mutableStateOf(false) }
         var newFolderName by remember { mutableStateOf("") }
 
-        AlertDialog(
+        MaxDialog(
+            title = if (isMove) "Move ${targets.size} video${if (targets.size == 1) "" else "s"}" else "Copy ${targets.size} video${if (targets.size == 1) "" else "s"}",
+            subtitle = if (showCreateFolderInput) "Creates a folder inside Movies/" else "Choose a destination folder",
+            icon = if (isMove) Icons.Default.DriveFileMove else Icons.Default.ContentCopy,
+            iconTint = MaxGreen,
             onDismissRequest = { folderActionTargets = null },
-            title = { Text(if (isMove) "Move ${targets.size} video(s) to" else "Copy ${targets.size} video(s) to") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (showCreateFolderInput) {
-                        OutlinedTextField(
-                            value = newFolderName,
-                            onValueChange = { newFolderName = it },
-                            label = { Text("New folder name (in Movies)") },
-                            singleLine = true
-                        )
-                        Row(horizontalArrangement = Arrangement.End, modifier = Modifier.fillMaxWidth()) {
-                            TextButton(onClick = { showCreateFolderInput = false }) { Text("Back") }
-                            TextButton(onClick = {
-                                val clean = newFolderName.trim().replace(Regex("[\\/:*?\"<>|]"), "_")
-                                if (clean.isNotEmpty()) {
-                                    val dir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MOVIES), clean)
-                                    folderActionTargets = null
-                                    exitSelection()
-                                    if (isMove) onMoveVideos(targets, dir) else onCopyVideos(targets, dir)
-                                }
-                            }) { Text(if (isMove) "Move here" else "Copy here", color = MaxGreen) }
+            footer = {
+                if (showCreateFolderInput) {
+                    MaxDialogSecondaryButton("Back") { showCreateFolderInput = false }
+                    Spacer(Modifier.width(8.dp))
+                    MaxDialogPrimaryButton(
+                        text = if (isMove) "Move here" else "Copy here",
+                        enabled = newFolderName.trim().isNotEmpty(),
+                        onClick = {
+                            val clean = newFolderName.trim().replace(Regex("[\\/:*?\"<>|]"), "_")
+                            val dir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MOVIES), clean)
+                            folderActionTargets = null
+                            exitSelection()
+                            if (isMove) onMoveVideos(targets, dir) else onCopyVideos(targets, dir)
                         }
-                    } else {
-                        TextButton(onClick = { showCreateFolderInput = true }) {
-                            Icon(Icons.Default.CreateNewFolder, null, tint = MaxGreen, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(8.dp))
-                            Text("Create new folder", color = MaxGreen)
-                        }
-                        LazyColumn(modifier = Modifier.heightIn(max = 280.dp)) {
-                            items(destFolders, key = { it.absolutePath }) { dir ->
-                                ListItem(
-                                    headlineContent = { Text(dir.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                                    supportingContent = { Text(dir.absolutePath, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 11.sp) },
-                                    leadingContent = { Icon(Icons.Default.Folder, null, tint = MaxGreen) },
-                                    modifier = Modifier.clickable {
-                                        folderActionTargets = null
-                                        exitSelection()
-                                        if (isMove) onMoveVideos(targets, dir) else onCopyVideos(targets, dir)
-                                    }
-                                )
+                    )
+                } else {
+                    MaxDialogSecondaryButton("+ New Folder") { showCreateFolderInput = true }
+                    Spacer(Modifier.width(8.dp))
+                    MaxDialogSecondaryButton("Cancel") { folderActionTargets = null }
+                }
+            }
+        ) {
+            if (showCreateFolderInput) {
+                MaxTextField(
+                    value = newFolderName,
+                    onValueChange = { newFolderName = it },
+                    label = "Folder name",
+                    placeholder = "e.g. Favorite Clips"
+                )
+            } else {
+                LazyColumn(modifier = Modifier.heightIn(max = 280.dp)) {
+                    items(destFolders, key = { it.absolutePath }) { dir ->
+                        MaxSelectableRow(
+                            label = dir.name,
+                            subtitle = dir.absolutePath,
+                            leadingIcon = Icons.Default.Folder,
+                            selected = false,
+                            onClick = {
+                                folderActionTargets = null
+                                exitSelection()
+                                if (isMove) onMoveVideos(targets, dir) else onCopyVideos(targets, dir)
                             }
-                        }
+                        )
                     }
                 }
-            },
-            confirmButton = {
-                TextButton(onClick = { folderActionTargets = null }) { Text("Cancel") }
             }
-        )
+        }
     }
 
     // Permanent Audio Delete Confirmation Dialog (strictly deletes ONLY audio files)
@@ -1519,23 +1520,32 @@ fun HomeScreen(
             "Permanently delete ${targets.size} audio files$sizeStr from device storage? Other non-audio files and folders will NOT be deleted."
         }
 
-        AlertDialog(
+        MaxDialog(
+            title = titleText,
+            icon = Icons.Default.DeleteOutline,
+            iconTint = MaterialTheme.colorScheme.error,
             onDismissRequest = { pendingDeleteAudios = null },
-            title = { Text(titleText) },
-            text = { Text(bodyText) },
-            confirmButton = {
-                TextButton(onClick = {
-                    pendingDeleteAudios = null
-                    exitSelection()
-                    onDeleteAudios(targets)
-                }) {
-                    Text("Delete", color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.SemiBold)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { pendingDeleteAudios = null }) { Text("Cancel") }
+            footer = {
+                MaxDialogSecondaryButton("Cancel") { pendingDeleteAudios = null }
+                Spacer(Modifier.width(8.dp))
+                MaxDialogPrimaryButton(
+                    text = "Delete",
+                    destructive = true,
+                    onClick = {
+                        pendingDeleteAudios = null
+                        exitSelection()
+                        onDeleteAudios(targets)
+                    }
+                )
             }
-        )
+        ) {
+            Text(
+                text = bodyText,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                fontSize = 13.sp,
+                lineHeight = 19.sp
+            )
+        }
     }
 
     // Rename Audio Dialog
@@ -1543,64 +1553,65 @@ fun HomeScreen(
         val initialBase = target.title.substringBeforeLast('.').ifBlank { target.title }
         var newName by remember(target.uri) { mutableStateOf(initialBase) }
 
-        AlertDialog(
+        MaxDialog(
+            title = "Rename Audio",
+            icon = Icons.Default.Edit,
             onDismissRequest = { renameTargetAudio = null },
-            title = { Text("Rename audio") },
-            text = {
-                OutlinedTextField(
-                    value = newName,
-                    onValueChange = { newName = it },
-                    label = { Text("New file name") },
-                    singleLine = true
-                )
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    val trimmed = newName.trim()
-                    if (trimmed.isNotEmpty()) {
+            footer = {
+                MaxDialogSecondaryButton("Cancel") { renameTargetAudio = null }
+                Spacer(Modifier.width(8.dp))
+                MaxDialogPrimaryButton(
+                    text = "Rename",
+                    enabled = newName.trim().isNotEmpty(),
+                    onClick = {
+                        val trimmed = newName.trim()
                         renameTargetAudio = null
                         exitSelection()
                         onRenameAudio(target, trimmed)
                     }
-                }) { Text("Rename", color = MaxGreen, fontWeight = FontWeight.SemiBold) }
-            },
-            dismissButton = {
-                TextButton(onClick = { renameTargetAudio = null }) { Text("Cancel") }
+                )
             }
-        )
+        ) {
+            MaxTextField(
+                value = newName,
+                onValueChange = { newName = it },
+                label = "File name",
+                placeholder = "Enter new file name"
+            )
+        }
     }
 
     // Audio Info / Properties Dialog
     propertiesAudios?.let { targets ->
         val totalSize = remember(targets) { targets.sumOf { it.sizeBytes } }
         val totalDur = remember(targets) { targets.sumOf { it.durationMs } }
-        AlertDialog(
+        MaxDialog(
+            title = "Audio Info",
+            icon = Icons.Default.Info,
             onDismissRequest = { propertiesAudios = null },
-            title = { Text("Audio Info") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (targets.size == 1) {
-                        val a = targets.first()
-                        PropertyRow("Title", a.title)
-                        PropertyRow("Artist", a.artist)
-                        PropertyRow("Album", a.album)
-                        PropertyRow("Folder", a.folderName)
-                        if (a.durationMs > 0L) PropertyRow("Duration", MediaRepository.formatDuration(a.durationMs))
-                        if (a.sizeBytes > 0L) PropertyRow("Size", MediaRepository.formatSize(a.sizeBytes))
-                    } else {
-                        PropertyRow("Selected songs", "${targets.size}")
-                        if (totalDur > 0L) PropertyRow("Total duration", MediaRepository.formatDuration(totalDur))
-                        if (totalSize > 0L) PropertyRow("Total size", MediaRepository.formatSize(totalSize))
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { propertiesAudios = null }) { Text("OK", color = MaxGreen) }
+            footer = {
+                MaxDialogPrimaryButton("Done") { propertiesAudios = null }
             }
-        )
+        ) {
+            Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                if (targets.size == 1) {
+                    val a = targets.first()
+                    MaxInfoRow("Title", a.title)
+                    MaxInfoRow("Artist", a.artist)
+                    MaxInfoRow("Album", a.album)
+                    MaxInfoRow("Folder", a.folderName)
+                    if (a.durationMs > 0L) MaxInfoRow("Duration", MediaRepository.formatDuration(a.durationMs))
+                    if (a.sizeBytes > 0L) MaxInfoRow("Size", MediaRepository.formatSize(a.sizeBytes))
+                } else {
+                    MaxInfoRow("Selected songs", "${targets.size}")
+                    if (totalDur > 0L) MaxInfoRow("Total duration", MediaRepository.formatDuration(totalDur))
+                    if (totalSize > 0L) MaxInfoRow("Total size", MediaRepository.formatSize(totalSize))
+                }
+            }
+        }
     }
 
-    // Full Now Playing Audio Player Popup (opens when tapping Mini Audio Bar)
+    // Full Now Playing Audio Player Popup (unified monochrome MaxDialog surface)
     if (showAudioPlayerSheet) {
         val track = playingAudio
         if (track == null) {
@@ -1610,6 +1621,7 @@ fun HomeScreen(
             var scrubbing by remember { mutableStateOf(false) }
             var scrubPos by remember { mutableLongStateOf(audioPositionMs) }
             val shownPos = if (scrubbing) scrubPos else audioPositionMs
+            val cs = MaterialTheme.colorScheme
 
             Dialog(
                 onDismissRequest = { showAudioPlayerSheet = false },
@@ -1617,8 +1629,9 @@ fun HomeScreen(
             ) {
                 Surface(
                     shape = RoundedCornerShape(26.dp),
-                    color = MaterialTheme.colorScheme.surface,
-                    tonalElevation = 8.dp,
+                    color = cs.surfaceContainerHigh,
+                    border = BorderStroke(1.dp, cs.outlineVariant),
+                    shadowElevation = 16.dp,
                     modifier = Modifier
                         .fillMaxWidth(0.92f)
                         .widthIn(max = 440.dp)
@@ -1637,7 +1650,8 @@ fun HomeScreen(
                             Text(
                                 text = "Now Playing",
                                 style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.SemiBold
+                                fontWeight = FontWeight.SemiBold,
+                                color = cs.onSurface
                             )
                             IconButton(onClick = { showAudioPlayerSheet = false }) {
                                 Icon(Icons.Default.KeyboardArrowDown, contentDescription = "Minimize")
@@ -1650,13 +1664,13 @@ fun HomeScreen(
                         AudioArtworkBox(
                             uri = track.uri,
                             albumId = track.albumId,
-                            cornerRadius = 24.dp,
+                            cornerRadius = 22.dp,
                             iconSize = 72.dp,
                             targetPx = 512,
                             isHighlighted = true,
                             modifier = Modifier
-                                .size(184.dp)
-                                .border(1.dp, MaxGreen.copy(alpha = 0.35f), RoundedCornerShape(24.dp))
+                                .size(188.dp)
+                                .border(1.dp, cs.outlineVariant, RoundedCornerShape(22.dp))
                         )
 
                         Spacer(Modifier.height(18.dp))
@@ -1665,6 +1679,7 @@ fun HomeScreen(
                             text = track.title,
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold,
+                            color = cs.onSurface,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -1672,7 +1687,7 @@ fun HomeScreen(
                         Text(
                             text = "${track.artist} • ${track.album}",
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = cs.onSurfaceVariant,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -1692,7 +1707,8 @@ fun HomeScreen(
                             },
                             colors = SliderDefaults.colors(
                                 thumbColor = MaxGreen,
-                                activeTrackColor = MaxGreen
+                                activeTrackColor = MaxGreen,
+                                inactiveTrackColor = cs.surfaceVariant
                             ),
                             modifier = Modifier.fillMaxWidth()
                         )
@@ -1703,12 +1719,12 @@ fun HomeScreen(
                             Text(
                                 text = MediaRepository.formatDuration(shownPos),
                                 style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                color = cs.onSurfaceVariant
                             )
                             Text(
                                 text = MediaRepository.formatDuration(effectiveDur),
                                 style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                color = cs.onSurfaceVariant
                             )
                         }
 
@@ -1724,7 +1740,7 @@ fun HomeScreen(
                                 Icon(
                                     imageVector = Icons.Default.Shuffle,
                                     contentDescription = "Shuffle",
-                                    tint = if (audioShuffleEnabled) MaxGreen else MaterialTheme.colorScheme.onSurfaceVariant
+                                    tint = if (audioShuffleEnabled) MaxGreen else cs.onSurfaceVariant
                                 )
                             }
                             IconButton(onClick = onAudioPrevious) {
@@ -1752,7 +1768,7 @@ fun HomeScreen(
                                 Icon(
                                     imageVector = if (audioRepeatMode == Player.REPEAT_MODE_ONE) Icons.Default.RepeatOne else Icons.Default.Repeat,
                                     contentDescription = "Repeat",
-                                    tint = if (audioRepeatMode != Player.REPEAT_MODE_OFF) MaxGreen else MaterialTheme.colorScheme.onSurfaceVariant
+                                    tint = if (audioRepeatMode != Player.REPEAT_MODE_OFF) MaxGreen else cs.onSurfaceVariant
                                 )
                             }
                         }
@@ -1770,14 +1786,14 @@ fun HomeScreen(
                             }) {
                                 Icon(Icons.Default.Equalizer, null, tint = MaxGreen, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(6.dp))
-                                Text("Equalizer", color = MaxGreen)
+                                Text("Equalizer", color = cs.onSurface)
                             }
                             TextButton(onClick = {
                                 playlistPickerUris = listOf(track.uri.toString())
                             }) {
                                 Icon(Icons.AutoMirrored.Filled.PlaylistAdd, null, tint = MaxGreen, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(6.dp))
-                                Text("Playlist", color = MaxGreen)
+                                Text("Playlist", color = cs.onSurface)
                             }
                         }
                     }
@@ -1786,11 +1802,8 @@ fun HomeScreen(
         }
     }
 
-    // Quick Settings & Sort Centered Popup Dialog (responsive to every screen height, width & font scale)
+    // Quick Settings & Sort Popup Dialog (unified MaxDialog — crisp neutral monochrome, zero green tint!)
     if (showSortDialog) {
-        val screenHeightDp = LocalConfiguration.current.screenHeightDp
-        val maxDialogHeight = (screenHeightDp * 0.86f).coerceAtLeast(360f).dp
-
         var tempViewMode by remember(showSortDialog) {
             mutableStateOf(
                 if (settings.homeMediaViewMode == "VIDEOS") VideoViewMode.ALL_VIDEOS else VideoViewMode.FOLDERS
@@ -1815,228 +1828,196 @@ fun HomeScreen(
             Triple("LOCATION", "Location", Icons.Default.LocationOn)
         )
 
-        Dialog(
+        MaxDialog(
+            title = "Quick Settings",
+            icon = Icons.Default.Tune,
+            maxWidth = 460.dp,
             onDismissRequest = { showSortDialog = false },
-            properties = DialogProperties(usePlatformDefaultWidth = false)
+            footer = {
+                MaxDialogSecondaryButton("Cancel") { showSortDialog = false }
+                Spacer(Modifier.width(8.dp))
+                MaxDialogPrimaryButton("Done") {
+                    val persistedMode = if (tempViewMode == VideoViewMode.ALL_VIDEOS) "VIDEOS" else "FOLDERS"
+                    onUpdateSettings(
+                        settings.copy(
+                            homeMediaViewMode = persistedMode,
+                            sortByField = tempField,
+                            sortAscending = tempAsc,
+                            showFieldDuration = tempDuration,
+                            showFieldFolderDuration = tempFolderDuration,
+                            showFieldExtension = tempExtension,
+                            showFieldPath = tempPath,
+                            showFieldProgress = tempProgress,
+                            showFieldResolution = tempResolution,
+                            showFieldSize = tempSize,
+                            showFieldThumbnail = tempThumbnail
+                        )
+                    )
+                    onNavStateChange(
+                        navState.copy(
+                            selectedTab = 0,
+                            videoViewMode = tempViewMode,
+                            selectedFolder = null,
+                            selectedDirectory = null
+                        )
+                    )
+                    showSortDialog = false
+                }
+            }
         ) {
-            Surface(
-                shape = RoundedCornerShape(24.dp),
-                color = MaterialTheme.colorScheme.surface,
-                tonalElevation = 8.dp,
+            Column(
                 modifier = Modifier
-                    .fillMaxWidth(0.92f)
-                    .widthIn(max = 460.dp)
-                    .padding(vertical = 16.dp)
-                    .heightIn(max = maxDialogHeight)
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    // Pinned Header
-                    Text(
-                        text = "Quick Settings",
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 18.dp, bottom = 12.dp)
-                    )
-
-                    // Responsive Scrollable Content Body (never overlaps header or footer on any device)
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .weight(1f, fill = false)
-                            .verticalScroll(rememberScrollState())
-                            .padding(horizontal = 20.dp, vertical = 2.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        // Media view mode: Folders | Videos
-                        Text(
-                            text = "Media view mode",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                // Media view mode: Folders | Videos
+                Text(
+                    text = "VIEW MODE",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    letterSpacing = 1.sp
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    listOf(VideoViewMode.FOLDERS to "Folders", VideoViewMode.ALL_VIDEOS to "Videos").forEach { (mode, label) ->
+                        val selected = tempViewMode == mode
+                        Surface(
+                            onClick = { tempViewMode = mode },
+                            shape = RoundedCornerShape(14.dp),
+                            color = if (selected) MaxGreen.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                            border = BorderStroke(1.dp, if (selected) MaxGreen else MaterialTheme.colorScheme.outlineVariant),
+                            modifier = Modifier.weight(1f)
                         ) {
-                            listOf(VideoViewMode.FOLDERS to "Folders", VideoViewMode.ALL_VIDEOS to "Videos").forEach { (mode, label) ->
-                                val selected = tempViewMode == mode
-                                Surface(
-                                    onClick = { tempViewMode = mode },
-                                    shape = RoundedCornerShape(22.dp),
-                                    color = if (selected) MaxGreen.copy(alpha = 0.16f) else Color.Transparent,
-                                    border = BorderStroke(1.dp, if (selected) MaxGreen else MaterialTheme.colorScheme.outlineVariant),
-                                    modifier = Modifier.weight(1f)
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(vertical = 8.dp),
-                                        horizontalArrangement = Arrangement.Center,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        if (selected) {
-                                            Icon(Icons.Default.Check, null, tint = MaxGreen, modifier = Modifier.size(16.dp))
-                                            Spacer(Modifier.width(6.dp))
-                                        }
-                                        Text(
-                                            text = label,
-                                            color = if (selected) MaxGreen else MaterialTheme.colorScheme.onSurface,
-                                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                                            fontSize = 14.sp,
-                                            maxLines = 1
-                                        )
-                                    }
+                            Row(
+                                modifier = Modifier.padding(vertical = 10.dp),
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                if (selected) {
+                                    Icon(Icons.Default.Check, null, tint = MaxGreen, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(6.dp))
                                 }
+                                Text(
+                                    text = label,
+                                    color = if (selected) MaxGreen else MaterialTheme.colorScheme.onSurface,
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                    fontSize = 14.sp,
+                                    maxLines = 1
+                                )
                             }
                         }
+                    }
+                }
 
-                        // Sort Options: Title, Duration, Date, Size, Location
-                        Text(
-                            text = "Sort",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            sortOptions.forEach { (key, label, icon) ->
-                                val selected = tempField == key
-                                Column(
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .clickable { tempField = key }
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(40.dp)
-                                            .clip(RoundedCornerShape(20.dp))
-                                            .background(if (selected) MaxGreen else MaterialTheme.colorScheme.surfaceVariant),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Icon(
-                                            imageVector = icon,
-                                            contentDescription = label,
-                                            tint = if (selected) Color.Black else MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.size(20.dp)
-                                        )
-                                    }
-                                    Spacer(Modifier.height(4.dp))
-                                    Text(
-                                        text = label,
-                                        fontSize = 11.sp,
-                                        color = if (selected) MaxGreen else MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                            }
-                        }
-
-                        // Ascending / Descending pills
-                        val (ascLabel, descLabel) = when (tempField) {
-                            "NAME", "LOCATION" -> "↑ A-Z" to "↓ Z-A"
-                            "DURATION" -> "↑ Shortest" to "↓ Longest"
-                            "SIZE" -> "↑ Smallest" to "↓ Largest"
-                            else -> "↑ Oldest" to "↓ Newest"
-                        }
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            listOf(true to ascLabel, false to descLabel).forEach { (asc, label) ->
-                                val selected = tempAsc == asc
-                                Surface(
-                                    onClick = { tempAsc = asc },
-                                    shape = RoundedCornerShape(22.dp),
-                                    color = if (selected) MaxGreen.copy(alpha = 0.16f) else Color.Transparent,
-                                    border = BorderStroke(1.dp, if (selected) MaxGreen else MaterialTheme.colorScheme.outlineVariant),
-                                    modifier = Modifier.weight(1f)
-                                ) {
-                                    Box(
-                                        modifier = Modifier.padding(vertical = 8.dp),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Text(
-                                            text = label,
-                                            color = if (selected) MaxGreen else MaterialTheme.colorScheme.onSurface,
-                                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                                            fontSize = 14.sp,
-                                            maxLines = 1
-                                        )
-                                    }
-                                }
-                            }
-                        }
-
-                        // Responsive FlowRow for Fields (wraps gracefully across all screen widths & font sizes)
-                        Text(
-                            text = "Fields",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        FlowRow(
+                // Sort Options: Title, Duration, Date, Size, Location
+                Text(
+                    text = "SORT BY",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    letterSpacing = 1.sp
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    sortOptions.forEach { (key, label, icon) ->
+                        val selected = tempField == key
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
                             modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(bottom = 8.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                                .weight(1f)
+                                .clickable { tempField = key }
                         ) {
-                            QuickFieldChip("Duration", tempDuration, { tempDuration = !tempDuration })
-                            QuickFieldChip("Folder duration", tempFolderDuration, { tempFolderDuration = !tempFolderDuration })
-                            QuickFieldChip("Extension", tempExtension, { tempExtension = !tempExtension })
-                            QuickFieldChip("Path", tempPath, { tempPath = !tempPath })
-                            QuickFieldChip("Played progress", tempProgress, { tempProgress = !tempProgress })
-                            QuickFieldChip("Resolution", tempResolution, { tempResolution = !tempResolution })
-                            QuickFieldChip("Size", tempSize, { tempSize = !tempSize })
-                            QuickFieldChip("Thumbnail", tempThumbnail, { tempThumbnail = !tempThumbnail })
+                            Box(
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .clip(CircleShape)
+                                    .background(if (selected) MaxGreen else MaterialTheme.colorScheme.surfaceVariant),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = icon,
+                                    contentDescription = label,
+                                    tint = if (selected) Color.Black else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(19.dp)
+                                )
+                            }
+                            Spacer(Modifier.height(5.dp))
+                            Text(
+                                text = label,
+                                fontSize = 11.sp,
+                                color = if (selected) MaxGreen else MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
                     }
+                }
 
-                    HorizontalDivider(
-                        thickness = 0.6.dp,
-                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
-                    )
-
-                    // Pinned Cancel / Done footer
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 10.dp),
-                        horizontalArrangement = Arrangement.End
-                    ) {
-                        TextButton(onClick = { showSortDialog = false }) {
-                            Text("Cancel", color = MaxGreen)
-                        }
-                        Spacer(Modifier.width(8.dp))
-                        TextButton(onClick = {
-                            val persistedMode = if (tempViewMode == VideoViewMode.ALL_VIDEOS) "VIDEOS" else "FOLDERS"
-                            onUpdateSettings(
-                                settings.copy(
-                                    homeMediaViewMode = persistedMode,
-                                    sortByField = tempField,
-                                    sortAscending = tempAsc,
-                                    showFieldDuration = tempDuration,
-                                    showFieldFolderDuration = tempFolderDuration,
-                                    showFieldExtension = tempExtension,
-                                    showFieldPath = tempPath,
-                                    showFieldProgress = tempProgress,
-                                    showFieldResolution = tempResolution,
-                                    showFieldSize = tempSize,
-                                    showFieldThumbnail = tempThumbnail
+                // Ascending / Descending pills
+                val (ascLabel, descLabel) = when (tempField) {
+                    "NAME", "LOCATION" -> "↑ A-Z" to "↓ Z-A"
+                    "DURATION" -> "↑ Shortest" to "↓ Longest"
+                    "SIZE" -> "↑ Smallest" to "↓ Largest"
+                    else -> "↑ Oldest" to "↓ Newest"
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    listOf(true to ascLabel, false to descLabel).forEach { (asc, label) ->
+                        val selected = tempAsc == asc
+                        Surface(
+                            onClick = { tempAsc = asc },
+                            shape = RoundedCornerShape(14.dp),
+                            color = if (selected) MaxGreen.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                            border = BorderStroke(1.dp, if (selected) MaxGreen else MaterialTheme.colorScheme.outlineVariant),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Box(
+                                modifier = Modifier.padding(vertical = 9.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = label,
+                                    color = if (selected) MaxGreen else MaterialTheme.colorScheme.onSurface,
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                    fontSize = 13.sp,
+                                    maxLines = 1
                                 )
-                            )
-                            onNavStateChange(
-                                navState.copy(
-                                    selectedTab = 0,
-                                    videoViewMode = tempViewMode,
-                                    selectedFolder = null,
-                                    selectedDirectory = null
-                                )
-                            )
-                            showSortDialog = false
-                        }) {
-                            Text("Done", color = MaxGreen, fontWeight = FontWeight.SemiBold)
+                            }
                         }
                     }
+                }
+
+                // Responsive FlowRow for Fields
+                Text(
+                    text = "VISIBLE FIELDS",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    letterSpacing = 1.sp
+                )
+                FlowRow(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    QuickFieldChip("Duration", tempDuration, { tempDuration = !tempDuration })
+                    QuickFieldChip("Folder duration", tempFolderDuration, { tempFolderDuration = !tempFolderDuration })
+                    QuickFieldChip("Extension", tempExtension, { tempExtension = !tempExtension })
+                    QuickFieldChip("Path", tempPath, { tempPath = !tempPath })
+                    QuickFieldChip("Played progress", tempProgress, { tempProgress = !tempProgress })
+                    QuickFieldChip("Resolution", tempResolution, { tempResolution = !tempResolution })
+                    QuickFieldChip("Size", tempSize, { tempSize = !tempSize })
+                    QuickFieldChip("Thumbnail", tempThumbnail, { tempThumbnail = !tempThumbnail })
                 }
             }
         }
@@ -3085,49 +3066,34 @@ private fun VideoThumbnail(
 }
 
 @Composable
-private fun PropertyRow(label: String, value: String) {
-    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelSmall,
-            color = MaxGreen
-        )
-        Text(
-            text = value,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurface
-        )
-    }
-}
-
-
-@Composable
 private fun QuickFieldChip(
     label: String,
     selected: Boolean,
     onClick: () -> Unit
 ) {
+    val cs = MaterialTheme.colorScheme
     Surface(
         onClick = onClick,
-        shape = RoundedCornerShape(18.dp),
-        color = if (selected) MaxGreen.copy(alpha = 0.16f) else Color.Transparent,
-        border = BorderStroke(1.dp, if (selected) MaxGreen else MaterialTheme.colorScheme.outlineVariant)
+        shape = RoundedCornerShape(14.dp),
+        color = if (selected) MaxGreen.copy(alpha = 0.14f) else cs.surfaceVariant.copy(alpha = 0.45f),
+        border = BorderStroke(1.dp, if (selected) MaxGreen.copy(alpha = 0.75f) else cs.outlineVariant)
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+            modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             Icon(
                 imageVector = if (selected) Icons.Default.CheckCircle else Icons.Default.RadioButtonUnchecked,
                 contentDescription = null,
-                tint = if (selected) MaxGreen else MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(16.dp)
+                tint = if (selected) MaxGreen else cs.onSurfaceVariant,
+                modifier = Modifier.size(15.dp)
             )
             Text(
                 text = label,
-                fontSize = 13.sp,
-                color = if (selected) MaxGreen else MaterialTheme.colorScheme.onSurface
+                fontSize = 12.sp,
+                fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
+                color = if (selected) MaxGreen else cs.onSurface
             )
         }
     }

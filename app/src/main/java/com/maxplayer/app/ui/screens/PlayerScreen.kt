@@ -110,6 +110,7 @@ import com.maxplayer.app.MainActivity
 import com.maxplayer.app.R
 import com.maxplayer.app.player.AudioEffectController
 import com.maxplayer.app.player.SyncRenderersFactory
+import com.maxplayer.app.ui.components.*
 import com.maxplayer.app.ui.theme.MaxGreen
 import io.github.anilbeesetti.nextlib.media3ext.ffdecoder.NextRenderersFactory
 import kotlinx.coroutines.Job
@@ -1328,79 +1329,58 @@ fun PlayerScreen(
             }
         }
 
-        // Clean Centered Playback Error Card (replaces dead black screen on incomplete/corrupted files)
+        // Minimalist Frameless Playback Error Overlay (high-contrast monochrome editorial style)
         playbackFailure?.let { failure ->
             if (!isInPipMode) {
-                Surface(
-                    color = Color(0xEB14181D),
-                    shape = RoundedCornerShape(22.dp),
-                    border = BorderStroke(
-                        width = 1.dp,
-                        color = if (failure.isIncompleteFile) Color(0xFFFFB74D).copy(alpha = 0.45f)
-                        else Color(0xFFEF5350).copy(alpha = 0.45f)
-                    ),
-                    shadowElevation = 10.dp,
+                Box(
                     modifier = Modifier
-                        .align(Alignment.Center)
-                        .widthIn(min = 260.dp, max = 420.dp)
-                        .padding(horizontal = 24.dp)
+                        .fillMaxSize()
+                        .background(Color.Black.copy(alpha = 0.86f))
                         .pointerInput(Unit) {
                             awaitEachGesture { awaitFirstDown(requireUnconsumed = false) }
-                        }
+                        },
+                    contentAlignment = Alignment.Center
                 ) {
                     Column(
-                        modifier = Modifier.padding(horizontal = 22.dp, vertical = 20.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                        modifier = Modifier
+                            .widthIn(max = 380.dp)
+                            .padding(horizontal = 28.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(48.dp)
-                                .clip(CircleShape)
-                                .background(
-                                    if (failure.isIncompleteFile) Color(0xFFFFB74D).copy(alpha = 0.16f)
-                                    else Color(0xFFEF5350).copy(alpha = 0.16f)
-                                ),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = if (failure.isIncompleteFile) Icons.Default.DownloadForOffline else Icons.Default.ErrorOutline,
-                                contentDescription = null,
-                                tint = if (failure.isIncompleteFile) Color(0xFFFFB74D) else Color(0xFFEF5350),
-                                modifier = Modifier.size(26.dp)
-                            )
-                        }
+                        Icon(
+                            imageVector = if (failure.isIncompleteFile) Icons.Default.HourglassEmpty else Icons.Default.ErrorOutline,
+                            contentDescription = null,
+                            tint = Color.White.copy(alpha = 0.55f),
+                            modifier = Modifier.size(30.dp)
+                        )
+
+                        Spacer(Modifier.height(14.dp))
 
                         Text(
                             text = failure.title,
                             color = Color.White,
-                            fontSize = 17.sp,
+                            fontSize = 18.sp,
                             fontWeight = FontWeight.SemiBold,
                             textAlign = TextAlign.Center
                         )
 
+                        Spacer(Modifier.height(8.dp))
+
                         Text(
                             text = failure.message,
-                            color = Color.White.copy(alpha = 0.78f),
+                            color = Color.White.copy(alpha = 0.68f),
                             fontSize = 13.sp,
-                            lineHeight = 18.sp,
+                            lineHeight = 19.sp,
                             textAlign = TextAlign.Center
                         )
 
-                        Spacer(Modifier.height(4.dp))
+                        Spacer(Modifier.height(22.dp))
 
                         Row(
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            OutlinedButton(
-                                onClick = onClose,
-                                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.25f))
-                            ) {
-                                Text("Back", color = Color.White, fontSize = 13.sp)
-                            }
-
-                            Button(
+                            Surface(
                                 onClick = {
                                     playbackFailure = null
                                     triedAlternateUri = false
@@ -1408,25 +1388,45 @@ fun PlayerScreen(
                                     seekOnRebuildMs = 0L
                                     retryNonce += 1
                                 },
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = MaxGreen,
-                                    contentColor = Color.Black
-                                )
+                                color = Color.White,
+                                shape = CircleShape
                             ) {
-                                Text("Retry", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                                Text(
+                                    text = "Retry",
+                                    color = Color.Black,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.padding(horizontal = 22.dp, vertical = 10.dp)
+                                )
                             }
 
                             if (currentIndex < mutableQueue.lastIndex) {
-                                OutlinedButton(
+                                Surface(
                                     onClick = {
                                         playbackFailure = null
                                         seekOnRebuildMs = 0L
                                         currentIndex += 1
                                     },
-                                    border = BorderStroke(1.dp, MaxGreen.copy(alpha = 0.60f))
+                                    color = Color.White.copy(alpha = 0.14f),
+                                    shape = CircleShape
                                 ) {
-                                    Text("Next", color = MaxGreen, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                                    Text(
+                                        text = "Next video",
+                                        color = Color.White,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp)
+                                    )
                                 }
+                            }
+
+                            TextButton(onClick = onClose) {
+                                Text(
+                                    text = "Go back",
+                                    color = Color.White.copy(alpha = 0.72f),
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Medium
+                                )
                             }
                         }
                     }
@@ -2252,107 +2252,85 @@ fun PlayerScreen(
         }
     }
 
-    // Resume Prompt with "Remember my choice" option (default stays Ask every time)
+    // Resume Prompt with "Remember my choice" option (unified MaxDialog)
     if (showResumePrompt) {
-        AlertDialog(
+        MaxDialog(
+            title = "Resume Playback",
+            subtitle = "Continue from ${MediaRepository.formatDuration(pendingResumeMs)}?",
+            icon = Icons.Default.PlayCircleOutline,
+            iconTint = MaxGreen,
             onDismissRequest = {
                 showResumePrompt = false
                 exoPlayer.play()
             },
-            title = { Text("Resume Playback?") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text("Continue from ${MediaRepository.formatDuration(pendingResumeMs)}?")
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { rememberResumeChoice = !rememberResumeChoice },
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Checkbox(
-                            checked = rememberResumeChoice,
-                            onCheckedChange = { rememberResumeChoice = it },
-                            colors = CheckboxDefaults.colors(checkedColor = MaxGreen)
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        Text(
-                            text = "Remember my choice",
-                            style = MaterialTheme.typography.bodyMedium
-                        )
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    if (rememberResumeChoice) {
-                        onUpdateSettings(settings.copy(resumeMode = ResumeMode.AUTO_RESUME))
-                    }
-                    exoPlayer.seekTo(pendingResumeMs)
-                    exoPlayer.play()
-                    showResumePrompt = false
-                }) { Text("Resume", color = MaxGreen) }
-            },
-            dismissButton = {
-                TextButton(onClick = {
+            footer = {
+                MaxDialogSecondaryButton("Start Over") {
                     if (rememberResumeChoice) {
                         onUpdateSettings(settings.copy(resumeMode = ResumeMode.START_OVER))
                     }
                     exoPlayer.seekTo(0L)
                     exoPlayer.play()
                     showResumePrompt = false
-                }) { Text("Start Over") }
+                }
+                Spacer(Modifier.width(8.dp))
+                MaxDialogPrimaryButton(
+                    text = "Resume",
+                    onClick = {
+                        if (rememberResumeChoice) {
+                            onUpdateSettings(settings.copy(resumeMode = ResumeMode.AUTO_RESUME))
+                        }
+                        exoPlayer.seekTo(pendingResumeMs)
+                        exoPlayer.play()
+                        showResumePrompt = false
+                    }
+                )
             }
-        )
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .clickable { rememberResumeChoice = !rememberResumeChoice }
+                    .padding(vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Checkbox(
+                    checked = rememberResumeChoice,
+                    onCheckedChange = { rememberResumeChoice = it },
+                    colors = CheckboxDefaults.colors(checkedColor = MaxGreen, checkmarkColor = Color.Black)
+                )
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    text = "Remember my choice",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+            }
+        }
     }
 
-    // Screen Orientation Picker Dialog (all 5 modes including Locked horizontal & Locked vertical)
+    // Screen Orientation Picker Dialog
     if (showOrientationDialog) {
-        AlertDialog(
+        MaxDialog(
+            title = "Screen Orientation",
+            icon = Icons.Default.ScreenRotation,
             onDismissRequest = { showOrientationDialog = false },
-            title = { Text("Screen orientation") },
-            text = {
-                Column {
-                    OrientationMode.entries.forEach { mode ->
-                        val selected = orientationMode == mode
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable {
-                                    applyOrientationMode(mode)
-                                    showOrientationDialog = false
-                                }
-                                .padding(vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            RadioButton(
-                                selected = selected,
-                                onClick = {
-                                    applyOrientationMode(mode)
-                                    showOrientationDialog = false
-                                },
-                                colors = RadioButtonDefaults.colors(selectedColor = MaxGreen)
-                            )
-                            Spacer(Modifier.width(8.dp))
-                            Icon(
-                                imageVector = orientationIcon(mode),
-                                contentDescription = null,
-                                tint = if (selected) MaxGreen else Color.White,
-                                modifier = Modifier.size(20.dp)
-                            )
-                            Spacer(Modifier.width(10.dp))
-                            Text(
-                                text = mode.label,
-                                color = if (selected) MaxGreen else Color.White,
-                                fontSize = 15.sp
-                            )
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { showOrientationDialog = false }) { Text("Close") }
+            footer = {
+                MaxDialogSecondaryButton("Close") { showOrientationDialog = false }
             }
-        )
+        ) {
+            OrientationMode.entries.forEach { mode ->
+                MaxSelectableRow(
+                    label = mode.label,
+                    leadingIcon = orientationIcon(mode),
+                    selected = orientationMode == mode,
+                    onClick = {
+                        applyOrientationMode(mode)
+                        showOrientationDialog = false
+                    }
+                )
+            }
+        }
     }
 
     // Aspect Ratio Menu Dialog
@@ -2364,169 +2342,192 @@ fun PlayerScreen(
             AspectRatioFrameLayout.RESIZE_MODE_FIXED_WIDTH to "Fit Width",
             AspectRatioFrameLayout.RESIZE_MODE_FIXED_HEIGHT to "Fit Height"
         )
-        AlertDialog(
+        MaxDialog(
+            title = "Aspect Ratio",
+            icon = Icons.Default.AspectRatio,
             onDismissRequest = { showAspectDialog = false },
-            title = { Text("Aspect Ratio") },
-            text = {
-                Column {
-                    options.forEach { (mode, label) ->
-                        TextButton(onClick = {
-                            resizeMode = mode
-                            if (settings.rememberRatio) onUpdateSettings(settings.copy(savedResizeMode = mode))
-                            showAspectDialog = false
-                        }) {
-                            Text(label, color = if (resizeMode == mode) MaxGreen else Color.White)
-                        }
+            footer = {
+                MaxDialogSecondaryButton("Close") { showAspectDialog = false }
+            }
+        ) {
+            options.forEach { (mode, label) ->
+                MaxSelectableRow(
+                    label = label,
+                    selected = resizeMode == mode,
+                    onClick = {
+                        resizeMode = mode
+                        if (settings.rememberRatio) onUpdateSettings(settings.copy(savedResizeMode = mode))
+                        showAspectDialog = false
                     }
-                }
-            },
-            confirmButton = { TextButton(onClick = { showAspectDialog = false }) { Text("Close") } }
-        )
+                )
+            }
+        }
     }
 
     // Sleep Timer Dialog
     if (showSleepDialog) {
-        AlertDialog(
+        MaxDialog(
+            title = "Sleep Timer",
+            subtitle = "Automatically pause playback after a set time",
+            icon = Icons.Default.Bedtime,
             onDismissRequest = { showSleepDialog = false },
-            title = { Text("Sleep Timer") },
-            text = {
-                Column {
-                    listOf(0 to "Off", 15 to "15 minutes", 30 to "30 minutes", 60 to "60 minutes").forEach { (mins, label) ->
-                        TextButton(onClick = {
-                            sleepTimerEndMs = if (mins == 0) null else System.currentTimeMillis() + mins * 60_000L
-                            statusBanner = if (mins == 0) "Sleep timer off" else "Sleep timer set: $label"
-                            showSleepDialog = false
-                        }) { Text(label) }
+            footer = {
+                MaxDialogSecondaryButton("Close") { showSleepDialog = false }
+            }
+        ) {
+            listOf(0 to "Off", 15 to "15 minutes", 30 to "30 minutes", 60 to "60 minutes").forEach { (mins, label) ->
+                val isSelected = (mins == 0 && sleepTimerEndMs == null)
+                MaxSelectableRow(
+                    label = label,
+                    selected = isSelected,
+                    onClick = {
+                        sleepTimerEndMs = if (mins == 0) null else System.currentTimeMillis() + mins * 60_000L
+                        statusBanner = if (mins == 0) "Sleep timer off" else "Sleep timer set: $label"
+                        showSleepDialog = false
                     }
-                }
-            },
-            confirmButton = { TextButton(onClick = { showSleepDialog = false }) { Text("Close") } }
-        )
+                )
+            }
+        }
     }
 
     // Media Info Dialog
     if (showMediaInfoDialog) {
         val vf = exoPlayer.videoFormat
         val af = exoPlayer.audioFormat
-        AlertDialog(
+        MaxDialog(
+            title = "Media Info",
+            icon = Icons.Default.Info,
             onDismissRequest = { showMediaInfoDialog = false },
-            title = { Text("Media Info") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("Title: $title", style = MaterialTheme.typography.bodySmall)
-                    Text("Decoder: ${decoderMode.label}", style = MaterialTheme.typography.bodySmall)
-                    Text("Video: ${vf?.sampleMimeType ?: "Unknown"} (${vf?.width ?: 0}x${vf?.height ?: 0})", style = MaterialTheme.typography.bodySmall)
-                    Text("Audio: ${af?.sampleMimeType ?: "Unknown"} (${af?.channelCount ?: 0}ch, ${af?.sampleRate ?: 0} Hz)", style = MaterialTheme.typography.bodySmall)
-                    Text("A/V Sync Offset: ${audioDelayMs} ms", style = MaterialTheme.typography.bodySmall)
-                }
-            },
-            confirmButton = { TextButton(onClick = { showMediaInfoDialog = false }) { Text("Close") } }
-        )
+            footer = {
+                MaxDialogPrimaryButton("Done") { showMediaInfoDialog = false }
+            }
+        ) {
+            MaxInfoRow("Title", title)
+            MaxInfoRow("Decoder", decoderMode.label)
+            MaxInfoRow("Video", "${vf?.sampleMimeType ?: "Unknown"} (${vf?.width ?: 0} × ${vf?.height ?: 0})")
+            MaxInfoRow("Audio", "${af?.sampleMimeType ?: "Unknown"} (${af?.channelCount ?: 0}ch, ${af?.sampleRate ?: 0} Hz)")
+            MaxInfoRow("A/V Sync Offset", "${if (audioDelayMs >= 0) "+" else ""}$audioDelayMs ms")
+        }
     }
 
     // Audio Sync / Delay Dialog
     if (showAudioSyncDialog) {
-        AlertDialog(
+        MaxDialog(
+            title = "Audio / Video Sync",
+            subtitle = "Adjust positive (+ms) if audio is early, negative (-ms) if late",
+            icon = Icons.Default.Sync,
+            iconTint = MaxGreen,
             onDismissRequest = { showAudioSyncDialog = false },
-            title = { Text("Audio / Video Sync") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text(
-                        "If audio plays ahead of video, increase positive delay (+ms). If audio lags behind video, use negative offset (-ms).",
-                        style = MaterialTheme.typography.bodySmall
-                    )
-                    Text(
-                        text = "Offset: ${if (audioDelayMs >= 0) "+" else ""}$audioDelayMs ms",
-                        color = MaxGreen,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Slider(
-                        value = audioDelayMs.toFloat(),
-                        onValueChange = { raw ->
-                            val snapped = ((raw / 50f).roundToInt() * 50L).coerceIn(-2000L, 2000L)
-                            val wasZero = audioDelayMs == 0L
-                            val isNowZero = snapped == 0L
-                            if (wasZero != isNowZero) {
-                                seekOnRebuildMs = exoPlayer.currentPosition.coerceAtLeast(0L)
-                            }
-                            audioDelayMs = snapped
-                            audioOffsetUs.set(snapped * 1000L)
-                        },
-                        valueRange = -2000f..2000f
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(onClick = {
-                            if (audioDelayMs != 0L) seekOnRebuildMs = exoPlayer.currentPosition.coerceAtLeast(0L)
-                            audioDelayMs = 0L
-                            audioOffsetUs.set(0L)
-                        }) { Text("Reset 0ms") }
-                        OutlinedButton(onClick = {
-                            exoPlayer.seekTo(exoPlayer.currentPosition)
-                            statusBanner = "A/V Clocks Re-Synced"
-                        }) { Text("Re-Sync Clock") }
-                    }
+            footer = {
+                MaxDialogSecondaryButton("Reset 0ms") {
+                    if (audioDelayMs != 0L) seekOnRebuildMs = exoPlayer.currentPosition.coerceAtLeast(0L)
+                    audioDelayMs = 0L
+                    audioOffsetUs.set(0L)
                 }
-            },
-            confirmButton = {
-                TextButton(onClick = { showAudioSyncDialog = false }) { Text("Done") }
+                Spacer(Modifier.width(4.dp))
+                MaxDialogSecondaryButton("Re-Sync") {
+                    exoPlayer.seekTo(exoPlayer.currentPosition)
+                    statusBanner = "A/V Clocks Re-Synced"
+                }
+                Spacer(Modifier.width(6.dp))
+                MaxDialogPrimaryButton("Done") { showAudioSyncDialog = false }
             }
-        )
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "Offset: ${if (audioDelayMs >= 0) "+" else ""}$audioDelayMs ms",
+                    color = MaxGreen,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Slider(
+                    value = audioDelayMs.toFloat(),
+                    onValueChange = { raw ->
+                        val snapped = ((raw / 50f).roundToInt() * 50L).coerceIn(-2000L, 2000L)
+                        val wasZero = audioDelayMs == 0L
+                        val isNowZero = snapped == 0L
+                        if (wasZero != isNowZero) {
+                            seekOnRebuildMs = exoPlayer.currentPosition.coerceAtLeast(0L)
+                        }
+                        audioDelayMs = snapped
+                        audioOffsetUs.set(snapped * 1000L)
+                    },
+                    valueRange = -2000f..2000f,
+                    colors = SliderDefaults.colors(thumbColor = MaxGreen, activeTrackColor = MaxGreen)
+                )
+            }
+        }
     }
-
-
 
     // Audio / Subtitle Track Selector
     activeTrackDialog?.let { trackType ->
         val groups = exoPlayer.currentTracks.groups.filter { it.type == trackType }
-        AlertDialog(
+        val isSub = trackType == C.TRACK_TYPE_TEXT
+        val subsDisabled = isSub && exoPlayer.trackSelectionParameters.disabledTrackTypes.contains(C.TRACK_TYPE_TEXT)
+
+        MaxDialog(
+            title = if (isSub) "Subtitles" else "Audio Tracks",
+            icon = if (isSub) Icons.Outlined.Subtitles else Icons.Default.Audiotrack,
             onDismissRequest = { activeTrackDialog = null },
-            title = { Text(if (trackType == C.TRACK_TYPE_AUDIO) "Audio Tracks" else "Subtitles") },
-            text = {
-                LazyColumn(modifier = Modifier.heightIn(max = 320.dp)) {
-                    if (trackType == C.TRACK_TYPE_TEXT) {
-                        item {
-                            TextButton(onClick = {
-                                activeTrackDialog = null
-                                subtitlePicker.launch(arrayOf("*/*"))
-                            }) { Text("+ Load External Subtitle (.srt / .ass / .vtt)", color = MaxGreen) }
-                        }
-                        item {
-                            TextButton(onClick = {
+            footer = {
+                if (isSub) {
+                    MaxDialogSecondaryButton("+ External File") {
+                        activeTrackDialog = null
+                        subtitlePicker.launch(arrayOf("*/*"))
+                    }
+                    Spacer(Modifier.width(6.dp))
+                }
+                MaxDialogPrimaryButton("Close") { activeTrackDialog = null }
+            }
+        ) {
+            LazyColumn(modifier = Modifier.heightIn(max = 280.dp)) {
+                if (isSub) {
+                    item {
+                        MaxSelectableRow(
+                            label = "Off (Disable Subtitles)",
+                            selected = subsDisabled,
+                            onClick = {
                                 exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
                                     .buildUpon()
                                     .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
                                     .build()
                                 currentCues = emptyList()
                                 activeTrackDialog = null
-                            }) { Text("Disable Subtitles") }
-                        }
+                            }
+                        )
                     }
-                    if (groups.isEmpty()) {
-                        item { Text("No embedded tracks found in this video.") }
-                    } else {
-                        items(groups) { group ->
-                            val format = group.getTrackFormat(0)
-                            val label = listOfNotNull(format.label, format.language)
-                                .joinToString(" • ")
-                                .ifBlank { "Track ${groups.indexOf(group) + 1}" }
-                            TextButton(onClick = {
+                }
+                if (groups.isEmpty()) {
+                    item {
+                        Text(
+                            text = "No embedded tracks found in this video.",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontSize = 13.sp,
+                            modifier = Modifier.padding(vertical = 10.dp)
+                        )
+                    }
+                } else {
+                    items(groups) { group ->
+                        val format = group.getTrackFormat(0)
+                        val label = listOfNotNull(format.label, format.language)
+                            .joinToString(" • ")
+                            .ifBlank { "Track ${groups.indexOf(group) + 1}" }
+                        MaxSelectableRow(
+                            label = label,
+                            selected = group.isSelected && !subsDisabled,
+                            onClick = {
                                 exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
                                     .buildUpon()
                                     .setTrackTypeDisabled(trackType, false)
                                     .setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, 0))
                                     .build()
                                 activeTrackDialog = null
-                            }) {
-                                Text(label, color = if (group.isSelected) MaxGreen else Color.White)
                             }
-                        }
+                        )
                     }
                 }
-            },
-            confirmButton = {
-                TextButton(onClick = { activeTrackDialog = null }) { Text("Close") }
             }
-        )
+        }
     }
 }
 

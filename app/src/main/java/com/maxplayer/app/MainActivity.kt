@@ -56,7 +56,9 @@ import com.maxplayer.app.ui.screens.HomeScreen
 import com.maxplayer.app.ui.screens.PlayerScreen
 import com.maxplayer.app.ui.screens.SettingsScreen
 import com.maxplayer.app.ui.screens.SplashScreen
-import com.maxplayer.app.ui.components.loadAudioArtworkBytes
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.SystemUpdate
+import com.maxplayer.app.ui.components.*
 import com.maxplayer.app.ui.theme.MaxGreen
 import com.maxplayer.app.ui.theme.MaxPlayerTheme
 import kotlinx.coroutines.Dispatchers
@@ -967,48 +969,24 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
-                // In-App GitHub Update Available Dialog
+                // In-App GitHub Update Available Dialog (unified MaxDialog)
                 val updateInfo = availableUpdate
                 if (showUpdateDialog && updateInfo != null && activeQueue == null) {
-                    AlertDialog(
+                    MaxDialog(
+                        title = "Update Available",
+                        subtitle = "v${BuildConfig.VERSION_NAME}  →  ${updateInfo.tagName}",
+                        icon = Icons.Default.SystemUpdate,
+                        iconTint = MaxGreen,
                         onDismissRequest = { showUpdateDialog = false },
-                        title = {
-                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Text(
-                                    text = "Update Available",
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                                Surface(
-                                    color = MaxGreen.copy(alpha = 0.18f),
-                                    shape = RoundedCornerShape(8.dp)
-                                ) {
-                                    Text(
-                                        text = "v${BuildConfig.VERSION_NAME}  →  ${updateInfo.tagName}",
-                                        color = MaxGreen,
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                                    )
-                                }
+                        footer = {
+                            MaxDialogSecondaryButton("Skip") {
+                                prefsManager.setSkippedUpdateTag(updateInfo.tagName)
+                                showUpdateDialog = false
                             }
-                        },
-                        text = {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(max = 260.dp)
-                                    .verticalScroll(rememberScrollState()),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Text(
-                                    text = updateInfo.releaseNotes,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        },
-                        confirmButton = {
-                            Button(
+                            MaxDialogSecondaryButton("Later") { showUpdateDialog = false }
+                            Spacer(Modifier.width(4.dp))
+                            MaxDialogPrimaryButton(
+                                text = "Download",
                                 onClick = {
                                     showUpdateDialog = false
                                     val started = UpdateChecker.downloadUpdateApk(this@MainActivity, updateInfo)
@@ -1019,22 +997,25 @@ class MainActivity : ComponentActivity() {
                                             Toast.LENGTH_LONG
                                         ).show()
                                     }
-                                },
-                                colors = ButtonDefaults.buttonColors(containerColor = MaxGreen, contentColor = Color.Black)
-                            ) {
-                                Text("Download", fontWeight = FontWeight.SemiBold)
-                            }
-                        },
-                        dismissButton = {
-                            Row {
-                                TextButton(onClick = {
-                                    prefsManager.setSkippedUpdateTag(updateInfo.tagName)
-                                    showUpdateDialog = false
-                                }) { Text("Skip") }
-                                TextButton(onClick = { showUpdateDialog = false }) { Text("Later") }
-                            }
+                                }
+                            )
                         }
-                    )
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 260.dp)
+                                .verticalScroll(rememberScrollState()),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = updateInfo.releaseNotes,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                lineHeight = 19.sp
+                            )
+                        }
+                    }
                 }
             }
         }
