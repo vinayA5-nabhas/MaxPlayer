@@ -1001,19 +1001,14 @@ class MainActivity : ComponentActivity() {
                             )
                         }
                     ) {
-                        Column(
+                        Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .heightIn(max = 260.dp)
-                                .verticalScroll(rememberScrollState()),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                                .heightIn(max = 280.dp)
+                                .verticalScroll(rememberScrollState())
+                                .padding(top = 4.dp, bottom = 6.dp)
                         ) {
-                            Text(
-                                text = updateInfo.releaseNotes,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                lineHeight = 19.sp
-                            )
+                            MaxReleaseNotesContent(rawNotes = updateInfo.releaseNotes)
                         }
                     }
                 }

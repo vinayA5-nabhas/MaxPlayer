@@ -28,6 +28,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.OptIn
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
@@ -1248,12 +1250,13 @@ fun PlayerScreen(
                 GestureHudKind.BRIGHTNESS -> {
                     if (isShortLandscape) {
                         HorizontalGestureBarHud(
+                            title = "BRIGHTNESS",
                             icon = Icons.Default.BrightnessHigh,
                             progress = gestureHud.progress,
                             label = gestureHud.label,
                             modifier = Modifier
                                 .align(Alignment.Center)
-                                .offset(y = (-10).dp)
+                                .offset(y = (-8).dp)
                         )
                     } else {
                         VerticalGestureBarHud(
@@ -1268,25 +1271,29 @@ fun PlayerScreen(
                     }
                 }
                 GestureHudKind.VOLUME -> {
-                    val volIcon = if (gestureHud.progress <= 0.01f) {
+                    val isZero = gestureHud.progress <= 0.01f
+                    val volIcon = if (isZero) {
                         Icons.AutoMirrored.Filled.VolumeOff
                     } else {
                         Icons.AutoMirrored.Filled.VolumeUp
                     }
                     if (isShortLandscape) {
                         HorizontalGestureBarHud(
+                            title = "VOLUME",
                             icon = volIcon,
                             progress = gestureHud.progress,
                             label = gestureHud.label,
+                            isMutedOrZero = isZero,
                             modifier = Modifier
                                 .align(Alignment.Center)
-                                .offset(y = (-10).dp)
+                                .offset(y = (-8).dp)
                         )
                     } else {
                         VerticalGestureBarHud(
                             icon = volIcon,
                             progress = gestureHud.progress,
                             label = gestureHud.label,
+                            isMutedOrZero = isZero,
                             modifier = Modifier
                                 .align(Alignment.CenterEnd)
                                 .safeDrawingPadding()
@@ -1296,16 +1303,19 @@ fun PlayerScreen(
                 }
                 GestureHudKind.SEEK -> {
                     Surface(
-                        color = Color.Black.copy(alpha = 0.78f),
-                        shape = RoundedCornerShape(12.dp),
+                        color = Color(0xEB15191D),
+                        shape = RoundedCornerShape(16.dp),
+                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.12f)),
+                        shadowElevation = 12.dp,
                         modifier = Modifier.align(Alignment.Center)
                     ) {
                         Text(
                             text = gestureHud.label,
                             color = Color.White,
-                            fontSize = 17.sp,
+                            fontSize = 15.sp,
                             fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp)
+                            style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum"),
+                            modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp)
                         )
                     }
                 }
@@ -2679,54 +2689,113 @@ private fun VerticalGestureBarHud(
     icon: ImageVector,
     progress: Float,
     label: String,
+    isMutedOrZero: Boolean = false,
     modifier: Modifier = Modifier
 ) {
+    val animatedProgress by animateFloatAsState(
+        targetValue = progress.coerceIn(0f, 1f),
+        animationSpec = tween(durationMillis = 65),
+        label = "verticalHudProgress"
+    )
+    val tileBg = if (isMutedOrZero) Color.White.copy(alpha = 0.08f) else MaxGreen.copy(alpha = 0.14f)
+    val iconTint = if (isMutedOrZero) Color(0xFF9DA5B0) else MaxGreen
+
     Surface(
-        color = Color(0xD9101417),
-        shape = RoundedCornerShape(24.dp),
-        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.12f)),
+        color = Color(0xEB15191D),
+        shape = RoundedCornerShape(18.dp),
+        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.11f)),
+        shadowElevation = 12.dp,
         modifier = modifier
-            .width(48.dp)
-            .height(176.dp)
+            .width(56.dp)
+            .height(194.dp)
     ) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(vertical = 12.dp),
+                .padding(vertical = 11.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.SpaceBetween
         ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = MaxGreen,
-                modifier = Modifier.size(19.dp)
-            )
+            // Matching MaxDesignSystem rounded icon tile
             Box(
                 modifier = Modifier
-                    .width(6.dp)
-                    .height(104.dp)
-                    .clip(RoundedCornerShape(3.dp))
-                    .background(Color.White.copy(alpha = 0.22f)),
-                contentAlignment = Alignment.BottomCenter
+                    .size(32.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(tileBg),
+                contentAlignment = Alignment.Center
             ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .fillMaxHeight(progress.coerceIn(0f, 1f))
-                        .clip(RoundedCornerShape(3.dp))
-                        .background(MaxGreen)
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = iconTint,
+                    modifier = Modifier.size(18.dp)
                 )
             }
+
+            // Signature Precision Split-Gap vertical gradient track + horizontal pill cursor
+            Canvas(
+                modifier = Modifier
+                    .width(24.dp)
+                    .height(108.dp)
+            ) {
+                val centerX = size.width / 2f
+                val trackW = 5.dp.toPx()
+                val trackR = CornerRadius(trackW / 2f, trackW / 2f)
+                val cursorW = 14.dp.toPx()
+                val cursorH = 3.5.dp.toPx()
+                val cursorR = CornerRadius(cursorH / 2f, cursorH / 2f)
+                val gap = 3.dp.toPx()
+                val padY = cursorH / 2f + 1.dp.toPx()
+                val usableH = (size.height - padY * 2f).coerceAtLeast(1f)
+                val cursorCenterY = (size.height - padY) - usableH * animatedProgress
+
+                // Upper inactive segment
+                val topEnd = (cursorCenterY - cursorH / 2f - gap).coerceAtLeast(padY)
+                val topH = (topEnd - padY).coerceAtLeast(0f)
+                if (topH > 1f) {
+                    drawRoundRect(
+                        color = Color.White.copy(alpha = 0.18f),
+                        topLeft = Offset(centerX - trackW / 2f, padY),
+                        size = Size(trackW, topH),
+                        cornerRadius = trackR
+                    )
+                }
+
+                // Lower active emerald-to-mint gradient segment
+                val botStart = (cursorCenterY + cursorH / 2f + gap).coerceAtMost(size.height - padY)
+                val botEnd = size.height - padY
+                val botH = (botEnd - botStart).coerceAtLeast(0f)
+                if (botH > 1f) {
+                    drawRoundRect(
+                        brush = Brush.verticalGradient(
+                            colors = listOf(Color(0xFF34F598), MaxGreen, Color(0xFF16A34A)),
+                            startY = botStart,
+                            endY = botEnd
+                        ),
+                        topLeft = Offset(centerX - trackW / 2f, botStart),
+                        size = Size(trackW, botH),
+                        cornerRadius = trackR
+                    )
+                }
+
+                // Crisp white horizontal precision cursor
+                drawRoundRect(
+                    color = if (isMutedOrZero) Color(0xFF9DA5B0) else Color.White,
+                    topLeft = Offset(centerX - cursorW / 2f, cursorCenterY - cursorH / 2f),
+                    size = Size(cursorW, cursorH),
+                    cornerRadius = cursorR
+                )
+            }
+
             Text(
                 text = label,
-                color = Color.White,
+                color = if (isMutedOrZero) Color(0xFF9DA5B0) else Color.White,
                 fontSize = 11.sp,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
                 textAlign = TextAlign.Center,
                 style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum"),
-                modifier = Modifier.width(38.dp)
+                modifier = Modifier.width(42.dp)
             )
         }
     }
@@ -2734,58 +2803,137 @@ private fun VerticalGestureBarHud(
 
 @Composable
 private fun HorizontalGestureBarHud(
+    title: String,
     icon: ImageVector,
     progress: Float,
     label: String,
+    isMutedOrZero: Boolean = false,
     modifier: Modifier = Modifier
 ) {
+    val animatedProgress by animateFloatAsState(
+        targetValue = progress.coerceIn(0f, 1f),
+        animationSpec = tween(durationMillis = 65),
+        label = "horizontalHudProgress"
+    )
+    val tileBg = if (isMutedOrZero) Color.White.copy(alpha = 0.08f) else MaxGreen.copy(alpha = 0.14f)
+    val iconTint = if (isMutedOrZero) Color(0xFF9DA5B0) else MaxGreen
+
     Surface(
-        color = Color(0xD9101417),
-        shape = RoundedCornerShape(22.dp),
-        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.12f)),
+        color = Color(0xEB15191D),
+        shape = RoundedCornerShape(18.dp),
+        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.11f)),
+        shadowElevation = 12.dp,
         modifier = modifier
-            .width(214.dp)
-            .height(42.dp)
+            .width(236.dp)
+            .height(60.dp)
     ) {
         Row(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 14.dp),
+                .padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = MaxGreen,
-                modifier = Modifier.size(18.dp)
-            )
+            // Matching MaxDesignSystem rounded icon tile
             Box(
                 modifier = Modifier
-                    .weight(1f)
-                    .height(5.dp)
-                    .clip(RoundedCornerShape(3.dp))
-                    .background(Color.White.copy(alpha = 0.22f)),
-                contentAlignment = Alignment.CenterStart
+                    .size(34.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(tileBg),
+                contentAlignment = Alignment.Center
             ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth(progress.coerceIn(0f, 1f))
-                        .fillMaxHeight()
-                        .clip(RoundedCornerShape(3.dp))
-                        .background(MaxGreen)
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = iconTint,
+                    modifier = Modifier.size(18.dp)
                 )
             }
-            Text(
-                text = label,
-                color = Color.White,
-                fontSize = 11.sp,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                textAlign = TextAlign.End,
-                style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum"),
-                modifier = Modifier.width(34.dp)
-            )
+
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = title,
+                        color = Color(0xFF9DA5B0),
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        letterSpacing = 1.sp,
+                        maxLines = 1
+                    )
+                    Text(
+                        text = label,
+                        color = if (isMutedOrZero) Color(0xFF9DA5B0) else Color.White,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        textAlign = TextAlign.End,
+                        style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum"),
+                        modifier = Modifier.width(36.dp)
+                    )
+                }
+
+                // Signature Precision Split-Gap horizontal gradient track + vertical pill cursor
+                Canvas(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(16.dp)
+                ) {
+                    val centerY = size.height / 2f
+                    val trackH = 5.dp.toPx()
+                    val trackR = CornerRadius(trackH / 2f, trackH / 2f)
+                    val cursorW = 3.5.dp.toPx()
+                    val cursorH = 14.dp.toPx()
+                    val cursorR = CornerRadius(cursorW / 2f, cursorW / 2f)
+                    val gap = 3.dp.toPx()
+                    val padX = cursorW / 2f + 1.dp.toPx()
+                    val usableW = (size.width - padX * 2f).coerceAtLeast(1f)
+                    val cursorCenterX = padX + usableW * animatedProgress
+
+                    // Right inactive segment
+                    val rightStart = (cursorCenterX + cursorW / 2f + gap).coerceAtMost(size.width - padX)
+                    val rightEnd = size.width - padX
+                    val rightW = (rightEnd - rightStart).coerceAtLeast(0f)
+                    if (rightW > 1f) {
+                        drawRoundRect(
+                            color = Color.White.copy(alpha = 0.18f),
+                            topLeft = Offset(rightStart, centerY - trackH / 2f),
+                            size = Size(rightW, trackH),
+                            cornerRadius = trackR
+                        )
+                    }
+
+                    // Left active emerald-to-mint gradient segment
+                    val leftEnd = (cursorCenterX - cursorW / 2f - gap).coerceAtLeast(padX)
+                    val leftW = (leftEnd - padX).coerceAtLeast(0f)
+                    if (leftW > 1f) {
+                        drawRoundRect(
+                            brush = Brush.horizontalGradient(
+                                colors = listOf(Color(0xFF16A34A), MaxGreen, Color(0xFF34F598)),
+                                startX = padX,
+                                endX = leftEnd
+                            ),
+                            topLeft = Offset(padX, centerY - trackH / 2f),
+                            size = Size(leftW, trackH),
+                            cornerRadius = trackR
+                        )
+                    }
+
+                    // Crisp white vertical precision cursor
+                    drawRoundRect(
+                        color = if (isMutedOrZero) Color(0xFF9DA5B0) else Color.White,
+                        topLeft = Offset(cursorCenterX - cursorW / 2f, centerY - cursorH / 2f),
+                        size = Size(cursorW, cursorH),
+                        cornerRadius = cursorR
+                    )
+                }
+            }
         }
     }
 }

@@ -21,6 +21,17 @@ import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 
+enum class ReleaseNoteBlockType {
+    HEADING,
+    BULLET,
+    PARAGRAPH
+}
+
+data class ReleaseNoteBlock(
+    val type: ReleaseNoteBlockType,
+    val text: String
+)
+
 data class AppUpdateInfo(
     val tagName: String,
     val versionName: String,
@@ -98,12 +109,101 @@ object UpdateChecker {
         }
     }
 
+    private val MARKDOWN_LINK_REGEX = Regex("\\[([^\\]]+)\\]\\([^)]+\\)")
+    private val HTML_TAG_REGEX = Regex("<[^>]+>")
+    private val NUMBERED_LIST_REGEX = Regex("^\\d+\\.\\s+")
+
     private fun extractReadableNotes(raw: String): String {
         if (raw.isBlank()) return "A newer version of Max Player is ready to download."
-        // Keep the user-friendly "What's New" section above "### Downloads" if present
-        val idx = raw.indexOf("### Downloads", ignoreCase = true)
-        val trimmed = if (idx > 0) raw.substring(0, idx).trim() else raw.trim()
+        val normalized = raw.replace("\r\n", "\n").replace("\r", "\n")
+        val cutMarkers = listOf("### Downloads", "## Downloads", "**Full Changelog**")
+        var cutIdx = normalized.length
+        for (marker in cutMarkers) {
+            val found = normalized.indexOf(marker, ignoreCase = true)
+            if (found in 1 until cutIdx) cutIdx = found
+        }
+        val trimmed = normalized.substring(0, cutIdx).trim()
         return trimmed.ifBlank { "Bug fixes, UI polish, and playback improvements." }
+    }
+
+    private fun decodeBasicEntities(input: String): String {
+        return input
+            .replace("&amp;", "&")
+            .replace("&lt;", "<")
+            .replace("&gt;", ">")
+            .replace("&quot;", "\"")
+            .replace("&#39;", "'")
+            .replace("&nbsp;", " ")
+    }
+
+    /**
+     * Removes all Markdown/HTML formatting tokens for plain-text contexts like notifications.
+     */
+    fun stripMarkdown(raw: String): String {
+        var text = decodeBasicEntities(raw)
+        text = HTML_TAG_REGEX.replace(text, "")
+        text = MARKDOWN_LINK_REGEX.replace(text, "$1")
+        text = text.replace("**", "")
+            .replace("__", "")
+            .replace("~~", "")
+            .replace("`", "")
+        // Remove standalone italic markers while keeping words intact
+        text = text.replace(Regex("(^|\\s)\\*([^\\s*][^*]*?)\\*(?=\\s|[.,;:!?)]|$)"), "$1$2")
+        return text.replace(Regex("\\s+"), " ").trim()
+    }
+
+    /**
+     * Parses raw GitHub release notes into clean structured blocks (headings, bullets, paragraphs).
+     * Inline **bold** / `code` markers are normalized for rich rendering, while HTML & links are cleaned.
+     */
+    fun parseReleaseNotes(raw: String): List<ReleaseNoteBlock> {
+        val cleanedRaw = extractReadableNotes(raw)
+        val result = mutableListOf<ReleaseNoteBlock>()
+
+        for (rawLine in cleanedRaw.lines()) {
+            val line = decodeBasicEntities(rawLine).trim()
+            if (line.isEmpty() || line == "---" || line == "***") continue
+
+            val withoutHtml = HTML_TAG_REGEX.replace(line, "").trim()
+            if (withoutHtml.isEmpty()) continue
+            val withCleanLinks = MARKDOWN_LINK_REGEX.replace(withoutHtml, "$1")
+
+            when {
+                withCleanLinks.startsWith("#") -> {
+                    val headingText = stripMarkdown(withCleanLinks.trimStart('#').trim())
+                    if (headingText.isNotEmpty()) {
+                        result.add(ReleaseNoteBlock(ReleaseNoteBlockType.HEADING, headingText))
+                    }
+                }
+                withCleanLinks.startsWith("- ") ||
+                    withCleanLinks.startsWith("* ") ||
+                    withCleanLinks.startsWith("• ") -> {
+                    val bulletText = withCleanLinks.substring(2).trim()
+                    if (bulletText.isNotEmpty()) {
+                        result.add(ReleaseNoteBlock(ReleaseNoteBlockType.BULLET, bulletText))
+                    }
+                }
+                NUMBERED_LIST_REGEX.containsMatchIn(withCleanLinks) -> {
+                    val bulletText = NUMBERED_LIST_REGEX.replaceFirst(withCleanLinks, "").trim()
+                    if (bulletText.isNotEmpty()) {
+                        result.add(ReleaseNoteBlock(ReleaseNoteBlockType.BULLET, bulletText))
+                    }
+                }
+                else -> {
+                    result.add(ReleaseNoteBlock(ReleaseNoteBlockType.PARAGRAPH, withCleanLinks))
+                }
+            }
+        }
+
+        if (result.isEmpty()) {
+            result.add(
+                ReleaseNoteBlock(
+                    ReleaseNoteBlockType.PARAGRAPH,
+                    "A newer version of Max Player is ready to download."
+                )
+            )
+        }
+        return result
     }
 
     private fun pickBestApkForDevice(candidates: List<Pair<String, String>>): Pair<String, String>? {
@@ -173,14 +273,10 @@ object UpdateChecker {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val summary = update.releaseNotes
-            .lines()
-            .firstOrNull { it.trim().startsWith("-") || it.trim().startsWith("*") }
-            ?.trim()
-            ?.removePrefix("-")
-            ?.removePrefix("*")
-            ?.replace("**", "")
-            ?.trim()
+        val blocks = parseReleaseNotes(update.releaseNotes)
+        val summary = blocks
+            .firstOrNull { it.type == ReleaseNoteBlockType.BULLET || it.type == ReleaseNoteBlockType.PARAGRAPH }
+            ?.let { stripMarkdown(it.text) }
             ?.takeIf { it.isNotBlank() }
             ?: "Tap to download the latest version of Max Player."
 

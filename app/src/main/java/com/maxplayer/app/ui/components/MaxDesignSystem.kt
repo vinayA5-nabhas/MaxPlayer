@@ -19,7 +19,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -27,6 +31,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.maxplayer.app.data.ReleaseNoteBlockType
+import com.maxplayer.app.data.UpdateChecker
 import com.maxplayer.app.ui.theme.MaxGreen
 
 /**
@@ -589,5 +595,122 @@ fun MaxInfoRow(label: String, value: String) {
             fontSize = 13.sp,
             lineHeight = 18.sp
         )
+    }
+}
+
+
+/**
+ * Converts simple inline Markdown (**bold**, __bold__, `code`, *italic*, ~~strike~~)
+ * into a clean Compose [AnnotatedString] with zero literal formatting characters.
+ */
+private fun formatInlineMarkdown(
+    rawText: String,
+    boldColor: Color
+): AnnotatedString {
+    val tokenRegex = Regex("\\*\\*([^*]+)\\*\\*|__([^_]+)__|`([^`]+)`|~~([^~]+)~~|\\*([^\\s*][^*]*?)\\*")
+    return buildAnnotatedString {
+        var cursor = 0
+        for (match in tokenRegex.findAll(rawText)) {
+            if (match.range.first > cursor) {
+                val plain = rawText.substring(cursor, match.range.first)
+                    .replace("**", "")
+                    .replace("__", "")
+                    .replace("`", "")
+                append(plain)
+            }
+            val bold1 = match.groups[1]?.value
+            val bold2 = match.groups[2]?.value
+            val code = match.groups[3]?.value
+            val strike = match.groups[4]?.value
+            val italic = match.groups[5]?.value
+
+            when {
+                bold1 != null -> withStyle(SpanStyle(color = boldColor, fontWeight = FontWeight.SemiBold)) {
+                    append(bold1.replace("`", ""))
+                }
+                bold2 != null -> withStyle(SpanStyle(color = boldColor, fontWeight = FontWeight.SemiBold)) {
+                    append(bold2.replace("`", ""))
+                }
+                code != null -> withStyle(SpanStyle(color = boldColor, fontWeight = FontWeight.Medium)) {
+                    append(code)
+                }
+                strike != null -> append(strike)
+                italic != null -> withStyle(SpanStyle(fontStyle = androidx.compose.ui.text.font.FontStyle.Italic)) {
+                    append(italic.replace("`", ""))
+                }
+            }
+            cursor = match.range.last + 1
+        }
+        if (cursor < rawText.length) {
+            val tail = rawText.substring(cursor)
+                .replace("**", "")
+                .replace("__", "")
+                .replace("`", "")
+            append(tail)
+        }
+    }
+}
+
+/**
+ * Clean, rich-formatted GitHub release notes renderer for the in-app Update Available dialog.
+ */
+@Composable
+fun MaxReleaseNotesContent(
+    rawNotes: String,
+    modifier: Modifier = Modifier
+) {
+    val cs = MaterialTheme.colorScheme
+    val blocks = UpdateChecker.parseReleaseNotes(rawNotes)
+
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        blocks.forEach { block ->
+            when (block.type) {
+                ReleaseNoteBlockType.HEADING -> {
+                    Text(
+                        text = block.text.uppercase(),
+                        color = MaxGreen,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        letterSpacing = 1.sp,
+                        modifier = Modifier.padding(top = 2.dp)
+                    )
+                }
+                ReleaseNoteBlockType.BULLET -> {
+                    val formatted = formatInlineMarkdown(block.text, boldColor = cs.onSurface)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.Top
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .padding(top = 7.dp)
+                                .size(5.dp)
+                                .clip(CircleShape)
+                                .background(MaxGreen)
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        Text(
+                            text = formatted,
+                            color = cs.onSurfaceVariant,
+                            fontSize = 13.sp,
+                            lineHeight = 19.sp,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+                ReleaseNoteBlockType.PARAGRAPH -> {
+                    val formatted = formatInlineMarkdown(block.text, boldColor = cs.onSurface)
+                    Text(
+                        text = formatted,
+                        color = cs.onSurfaceVariant,
+                        fontSize = 13.sp,
+                        lineHeight = 19.sp
+                    )
+                }
+            }
+        }
     }
 }
