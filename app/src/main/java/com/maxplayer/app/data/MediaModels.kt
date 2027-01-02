@@ -64,9 +64,7 @@ enum class ResumeMode(val label: String) {
 enum class OrientationMode(val label: String) {
     AUTO("Auto rotation"),
     LANDSCAPE("Landscape"),
-    PORTRAIT("Portrait"),
-    LOCKED_LANDSCAPE("Locked horizontal"),
-    LOCKED_PORTRAIT("Locked vertical")
+    PORTRAIT("Portrait")
 }
 
 enum class SortMode(val label: String) {

@@ -25,9 +25,12 @@ class PreferencesManager(context: Context) {
             ResumeMode.valueOf(prefs.getString("resume_mode", ResumeMode.ASK.name)!!)
         }.getOrDefault(ResumeMode.ASK)
 
-        val orientation = runCatching {
-            OrientationMode.valueOf(prefs.getString("orientation_mode", OrientationMode.AUTO.name)!!)
-        }.getOrDefault(OrientationMode.AUTO)
+        val orientation = when (val savedOrient = prefs.getString("orientation_mode", OrientationMode.AUTO.name)) {
+            "LOCKED_LANDSCAPE" -> OrientationMode.LANDSCAPE
+            "LOCKED_PORTRAIT" -> OrientationMode.PORTRAIT
+            else -> runCatching { OrientationMode.valueOf(savedOrient ?: OrientationMode.AUTO.name) }
+                .getOrDefault(OrientationMode.AUTO)
+        }
 
         val decoder = runCatching {
             DecoderMode.valueOf(prefs.getString("default_decoder", DecoderMode.AUTO.name)!!)

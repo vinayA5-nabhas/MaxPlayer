@@ -48,8 +48,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
@@ -137,7 +135,7 @@ private data class GestureHudState(
     val progress: Float = 0f
 )
 
-@kotlin.OptIn(ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
+@kotlin.OptIn(ExperimentalFoundationApi::class)
 @OptIn(UnstableApi::class)
 @Composable
 fun PlayerScreen(
@@ -181,7 +179,6 @@ fun PlayerScreen(
     var isPlayWhenReady by remember(mediaUri) { mutableStateOf(true) }
     var isLocked by remember { mutableStateOf(false) }
     var controlsVisible by remember { mutableStateOf(true) }
-    var toolsExpanded by remember { mutableStateOf(false) }
     var isMuted by remember { mutableStateOf(false) }
     var isNightMode by remember { mutableStateOf(false) }
     var isBackgroundPlay by remember {
@@ -273,13 +270,12 @@ fun PlayerScreen(
     }
 
     // Apply orientation preference reactively & persist across sessions
+    // AUTO uses SCREEN_ORIENTATION_SENSOR so rotating the phone works even when system auto-rotate is off
     LaunchedEffect(orientationMode) {
         activity?.requestedOrientation = when (orientationMode) {
-            OrientationMode.AUTO -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            OrientationMode.AUTO -> ActivityInfo.SCREEN_ORIENTATION_SENSOR
             OrientationMode.LANDSCAPE -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
             OrientationMode.PORTRAIT -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
-            OrientationMode.LOCKED_LANDSCAPE -> ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
-            OrientationMode.LOCKED_PORTRAIT -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
         }
     }
 
@@ -746,39 +742,25 @@ fun PlayerScreen(
         orientationMode = mode
         onUpdateSettings(settings.copy(orientationMode = mode))
         statusBanner = when (mode) {
-            OrientationMode.LOCKED_LANDSCAPE -> "Landscape Locked"
-            OrientationMode.LOCKED_PORTRAIT -> "Portrait Locked"
-            OrientationMode.LANDSCAPE -> "Landscape (Auto)"
-            OrientationMode.PORTRAIT -> "Portrait (Auto)"
-            OrientationMode.AUTO -> "Auto Rotation"
+            OrientationMode.AUTO -> "Auto rotation"
+            OrientationMode.LANDSCAPE -> "Landscape"
+            OrientationMode.PORTRAIT -> "Portrait"
         }
     }
 
     fun cycleOrientation() {
         val next = when (orientationMode) {
-            OrientationMode.AUTO -> OrientationMode.LOCKED_LANDSCAPE
-            OrientationMode.LOCKED_LANDSCAPE -> OrientationMode.LOCKED_PORTRAIT
-            OrientationMode.LOCKED_PORTRAIT -> OrientationMode.AUTO
-            OrientationMode.LANDSCAPE -> OrientationMode.LOCKED_LANDSCAPE
-            OrientationMode.PORTRAIT -> OrientationMode.LOCKED_PORTRAIT
+            OrientationMode.AUTO -> OrientationMode.LANDSCAPE
+            OrientationMode.LANDSCAPE -> OrientationMode.PORTRAIT
+            OrientationMode.PORTRAIT -> OrientationMode.AUTO
         }
         applyOrientationMode(next)
     }
 
     fun orientationIcon(mode: OrientationMode): ImageVector = when (mode) {
-        OrientationMode.LOCKED_LANDSCAPE -> Icons.Default.ScreenLockLandscape
-        OrientationMode.LOCKED_PORTRAIT -> Icons.Default.ScreenLockPortrait
         OrientationMode.LANDSCAPE -> Icons.Default.StayCurrentLandscape
         OrientationMode.PORTRAIT -> Icons.Default.StayCurrentPortrait
         OrientationMode.AUTO -> Icons.Default.ScreenRotation
-    }
-
-    fun orientationShortLabel(mode: OrientationMode): String = when (mode) {
-        OrientationMode.LOCKED_LANDSCAPE -> "Landscape"
-        OrientationMode.LOCKED_PORTRAIT -> "Portrait"
-        OrientationMode.LANDSCAPE -> "Landscape"
-        OrientationMode.PORTRAIT -> "Portrait"
-        OrientationMode.AUTO -> "Auto"
     }
 
     fun formatSpeedLabel(spd: Float): String {
@@ -859,7 +841,6 @@ fun PlayerScreen(
                             boostActive = true
                             wasControlsVisibleBeforeBoost = controlsVisible
                             controlsVisible = false
-                            toolsExpanded = false
                             isBoostedSpeed = true
                             if (latestSettings.longPressVibration) {
                                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -1029,11 +1010,9 @@ fun PlayerScreen(
                                     pendingSingleTapJob = gestureScope.launch {
                                         delay(250L)
                                         controlsVisible = !controlsVisible
-                                        if (!controlsVisible) toolsExpanded = false
                                     }
                                 } else {
                                     controlsVisible = !controlsVisible
-                                    if (!controlsVisible) toolsExpanded = false
                                 }
                             }
                         }
@@ -1085,7 +1064,7 @@ fun PlayerScreen(
         val subtitleBottomPadding by animateDpAsState(
             targetValue = when {
                 isInPipMode -> 4.dp
-                controlsVisible && !isLocked -> 96.dp
+                controlsVisible && !isLocked -> 148.dp
                 else -> 16.dp
             },
             label = "subtitleBottomPadding"
@@ -1311,7 +1290,7 @@ fun PlayerScreen(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .safeDrawingPadding()
-                        .padding(bottom = if (controlsVisible) 104.dp else 32.dp)
+                        .padding(bottom = if (controlsVisible) 156.dp else 32.dp)
                 ) {
                     Row(
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
@@ -1659,8 +1638,7 @@ fun PlayerScreen(
                                         iconSize = 22.dp,
                                         onClick = {
                                             controlsVisible = false
-                                            toolsExpanded = false
-                                            showQueueDialog = true
+                                                            showQueueDialog = true
                                         }
                                     )
                                 }
@@ -1684,8 +1662,7 @@ fun PlayerScreen(
                                                 onClick = {
                                                     showOverflowMenu = false
                                                     controlsVisible = false
-                                                    toolsExpanded = false
-                                                    showQueueDialog = true
+                                                                            showQueueDialog = true
                                                 }
                                             )
                                         }
@@ -1715,228 +1692,75 @@ fun PlayerScreen(
                         Spacer(Modifier.height(6.dp))
 
                         // Uniform Circular Quick Tools Row aligned cleanly with the optical left rail
-                        if (!toolsExpanded) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = opticalEdgeInset),
-                                horizontalArrangement = Arrangement.spacedBy(if (isCompactPhone) 8.dp else 10.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                val orientLocked = orientationMode == OrientationMode.LOCKED_LANDSCAPE ||
-                                    orientationMode == OrientationMode.LOCKED_PORTRAIT
-                                CircleToolButton(
-                                    icon = orientationIcon(orientationMode),
-                                    contentDescription = orientationMode.label,
-                                    size = quickButtonSize,
-                                    active = false,
-                                    highlighted = orientLocked,
-                                    onClick = { cycleOrientation() },
-                                    onLongClick = { showOrientationDialog = true }
-                                )
-                                CircleToolButton(
-                                    icon = if (isMuted) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
-                                    contentDescription = "Mute",
-                                    size = quickButtonSize,
-                                    active = isMuted,
-                                    onClick = {
-                                        isMuted = !isMuted
-                                        exoPlayer.volume = if (isMuted) 0f else 1f
-                                    }
-                                )
-                                CirclePainterToolButton(
-                                    painter = painterResource(id = R.drawable.ic_volume_boost),
-                                    contentDescription = "Volume Boost",
-                                    size = quickButtonSize,
-                                    active = settings.volumeBoostEnabled,
-                                    onClick = {
-                                        val nextEnabled = !settings.volumeBoostEnabled
-                                        onUpdateSettings(settings.copy(volumeBoostEnabled = nextEnabled))
-                                        statusBanner = if (nextEnabled) "Volume Boost On" else "Volume Boost Off"
-                                    }
-                                )
-                                CircleToolButton(
-                                    icon = Icons.Default.Headphones,
-                                    contentDescription = "Background Play",
-                                    size = quickButtonSize,
-                                    active = isBackgroundPlay,
-                                    onClick = {
-                                        isBackgroundPlay = !isBackgroundPlay
-                                        onBackgroundPlayChanged(isBackgroundPlay)
-                                        if (settings.rememberBackgroundPlay) {
-                                            onUpdateSettings(settings.copy(savedBackgroundPlay = isBackgroundPlay))
-                                        }
-                                        statusBanner = if (isBackgroundPlay) "Background audio enabled" else "Background audio disabled"
-                                    }
-                                )
-                                // Speed Circular Badge (same uniform diameter as every other tool)
-                                Box(
-                                    modifier = Modifier
-                                        .size(quickButtonSize)
-                                        .clip(CircleShape)
-                                        .background(if (playbackSpeed != 1.0f) MaxGreen else Color.White.copy(alpha = 0.16f))
-                                        .clickable(onClick = { cycleSpeed() }),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text(
-                                        text = formatSpeedLabel(playbackSpeed),
-                                        color = Color.White,
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        maxLines = 1
-                                    )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = opticalEdgeInset),
+                            horizontalArrangement = Arrangement.spacedBy(if (isCompactPhone) 8.dp else 10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            CircleToolButton(
+                                icon = orientationIcon(orientationMode),
+                                contentDescription = orientationMode.label,
+                                size = quickButtonSize,
+                                active = false,
+                                highlighted = orientationMode != OrientationMode.AUTO,
+                                onClick = { cycleOrientation() },
+                                onLongClick = { showOrientationDialog = true }
+                            )
+                            CircleToolButton(
+                                icon = if (isMuted) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
+                                contentDescription = "Mute",
+                                size = quickButtonSize,
+                                active = isMuted,
+                                onClick = {
+                                    isMuted = !isMuted
+                                    exoPlayer.volume = if (isMuted) 0f else 1f
                                 }
-                                // Expand Chevron (>) — exact same uniform diameter as every other tool
-                                CircleToolButton(
-                                    icon = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                                    contentDescription = "More tools",
-                                    size = quickButtonSize,
-                                    active = false,
-                                    onClick = { toolsExpanded = true }
-                                )
-                            }
-                        } else {
-                            // Expanded Grid/FlowRow aligned cleanly to the same optical rail
-                            FlowRow(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = opticalEdgeInset, vertical = 2.dp),
-                                horizontalArrangement = Arrangement.spacedBy(if (isCompactPhone) 8.dp else 10.dp),
-                                verticalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                LabeledCircleTool(
-                                    icon = Icons.Default.Sync,
-                                    label = if (audioDelayMs == 0L) "Sync" else "${audioDelayMs}ms",
-                                    size = quickButtonSize,
-                                    active = audioDelayMs != 0L,
-                                    onClick = { showAudioSyncDialog = true }
-                                )
-                                LabeledCircleTool(
-                                    icon = Icons.Default.DarkMode,
-                                    label = "Night Mode",
-                                    size = quickButtonSize,
-                                    active = isNightMode,
-                                    onClick = { isNightMode = !isNightMode }
-                                )
-                                LabeledCircleTool(
-                                    icon = Icons.Default.PictureInPictureAlt,
-                                    label = "Pop-up",
-                                    size = quickButtonSize,
-                                    active = false,
-                                    onClick = { enterPip() }
-                                )
-                                LabeledCircleTool(
-                                    icon = Icons.Default.Equalizer,
-                                    label = "Equalizer",
-                                    size = quickButtonSize,
-                                    active = settings.eqEnabled,
-                                    onClick = {
-                                        controlsVisible = false
-                                        toolsExpanded = false
-                                        showEqualizerDialog = true
-                                    }
-                                )
-                                LabeledPainterCircleTool(
-                                    painter = painterResource(id = R.drawable.ic_volume_boost),
-                                    label = "Vol Boost",
-                                    size = quickButtonSize,
-                                    active = settings.volumeBoostEnabled,
-                                    onClick = {
-                                        val nextEnabled = !settings.volumeBoostEnabled
-                                        onUpdateSettings(settings.copy(volumeBoostEnabled = nextEnabled))
-                                        statusBanner = if (nextEnabled) "Volume Boost On" else "Volume Boost Off"
-                                    }
-                                )
-                                LabeledCircleTool(
-                                    icon = orientationIcon(orientationMode),
-                                    label = orientationShortLabel(orientationMode),
-                                    size = quickButtonSize,
-                                    active = false,
-                                    highlighted = orientationMode == OrientationMode.LOCKED_LANDSCAPE || orientationMode == OrientationMode.LOCKED_PORTRAIT,
-                                    onClick = { cycleOrientation() },
-                                    onLongClick = { showOrientationDialog = true }
-                                )
-                                LabeledCircleTool(
-                                    icon = if (isMuted) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
-                                    label = "Mute",
-                                    size = quickButtonSize,
-                                    active = isMuted,
-                                    onClick = {
-                                        isMuted = !isMuted
-                                        exoPlayer.volume = if (isMuted) 0f else 1f
-                                    }
-                                )
-                                LabeledCircleTool(
-                                    icon = Icons.Default.Headphones,
-                                    label = "BG Play",
-                                    size = quickButtonSize,
-                                    active = isBackgroundPlay,
-                                    onClick = {
-                                        isBackgroundPlay = !isBackgroundPlay
-                                        onBackgroundPlayChanged(isBackgroundPlay)
-                                        if (settings.rememberBackgroundPlay) {
-                                            onUpdateSettings(settings.copy(savedBackgroundPlay = isBackgroundPlay))
-                                        }
-                                        statusBanner = if (isBackgroundPlay) "Background audio enabled" else "Background audio disabled"
-                                    }
-                                )
-                                Column(
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    modifier = Modifier.width(62.dp)
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(quickButtonSize)
-                                            .clip(CircleShape)
-                                            .background(if (playbackSpeed != 1.0f) MaxGreen else Color.White.copy(alpha = 0.16f))
-                                            .clickable(onClick = { cycleSpeed() }),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Text(
-                                            text = formatSpeedLabel(playbackSpeed),
-                                            color = Color.White,
-                                            fontSize = 11.sp,
-                                            fontWeight = FontWeight.Bold
-                                        )
-                                    }
-                                    Spacer(Modifier.height(4.dp))
-                                    Text(
-                                        text = "Speed",
-                                        color = Color.White.copy(alpha = 0.9f),
-                                        fontSize = 11.sp,
-                                        maxLines = 1,
-                                        textAlign = TextAlign.Center
-                                    )
+                            )
+                            CirclePainterToolButton(
+                                painter = painterResource(id = R.drawable.ic_volume_boost),
+                                contentDescription = "Volume Boost",
+                                size = quickButtonSize,
+                                active = settings.volumeBoostEnabled,
+                                onClick = {
+                                    val nextEnabled = !settings.volumeBoostEnabled
+                                    onUpdateSettings(settings.copy(volumeBoostEnabled = nextEnabled))
+                                    statusBanner = if (nextEnabled) "Volume Boost On" else "Volume Boost Off"
                                 }
-                                LabeledCircleTool(
-                                    icon = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
-                                    label = "Less",
-                                    size = quickButtonSize,
-                                    active = false,
-                                    onClick = { toolsExpanded = false }
+                            )
+                            CircleToolButton(
+                                icon = Icons.Default.Headphones,
+                                contentDescription = "Background Play",
+                                size = quickButtonSize,
+                                active = isBackgroundPlay,
+                                onClick = {
+                                    isBackgroundPlay = !isBackgroundPlay
+                                    onBackgroundPlayChanged(isBackgroundPlay)
+                                    if (settings.rememberBackgroundPlay) {
+                                        onUpdateSettings(settings.copy(savedBackgroundPlay = isBackgroundPlay))
+                                    }
+                                    statusBanner = if (isBackgroundPlay) "Background audio enabled" else "Background audio disabled"
+                                }
+                            )
+                            // Speed Circular Badge (same uniform diameter as every other tool)
+                            Box(
+                                modifier = Modifier
+                                    .size(quickButtonSize)
+                                    .clip(CircleShape)
+                                    .background(if (playbackSpeed != 1.0f) MaxGreen else Color.White.copy(alpha = 0.16f))
+                                    .clickable(onClick = { cycleSpeed() }),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = formatSpeedLabel(playbackSpeed),
+                                    color = Color.White,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1
                                 )
                             }
                         }
-                    }
-
-                    // Floating Screenshot Camera Button aligned strictly to the right optical rail
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.CenterEnd)
-                            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.End))
-                            .padding(end = horizontalMargin + opticalEdgeInset)
-                            .size(quickButtonSize)
-                            .clip(CircleShape)
-                            .background(Color.Black.copy(alpha = 0.48f))
-                            .clickable(onClick = { takeScreenshot() }),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.PhotoCamera,
-                            contentDescription = "Screenshot",
-                            tint = Color.White,
-                            modifier = Modifier.size(20.dp)
-                        )
                     }
 
                     // Bottom Gradient Scrim + Seekbar + Uniformly Aligned Transport Controls
@@ -1953,6 +1777,56 @@ fun PlayerScreen(
                             .padding(horizontal = horizontalMargin, vertical = 10.dp)
                     ) {
                         val displayPos = if (isScrubbing) scrubPositionMs else positionMs
+
+                        // Bottom-Right Quick Tools Row (Screenshot, Sync, Night Mode, Pop-up, Equalizer) above the seekbar
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = opticalEdgeInset),
+                            horizontalArrangement = Arrangement.spacedBy(if (isCompactPhone) 8.dp else 10.dp, Alignment.End),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            CircleToolButton(
+                                icon = Icons.Outlined.PhotoCamera,
+                                contentDescription = "Screenshot",
+                                size = quickButtonSize,
+                                active = false,
+                                onClick = { takeScreenshot() }
+                            )
+                            CircleToolButton(
+                                icon = Icons.Default.Sync,
+                                contentDescription = if (audioDelayMs == 0L) "Audio Sync" else "Sync ${audioDelayMs}ms",
+                                size = quickButtonSize,
+                                active = audioDelayMs != 0L,
+                                onClick = { showAudioSyncDialog = true }
+                            )
+                            CircleToolButton(
+                                icon = Icons.Default.DarkMode,
+                                contentDescription = "Night Mode",
+                                size = quickButtonSize,
+                                active = isNightMode,
+                                onClick = { isNightMode = !isNightMode }
+                            )
+                            CircleToolButton(
+                                icon = Icons.Default.PictureInPictureAlt,
+                                contentDescription = "Pop-up",
+                                size = quickButtonSize,
+                                active = false,
+                                onClick = { enterPip() }
+                            )
+                            CircleToolButton(
+                                icon = Icons.Default.Equalizer,
+                                contentDescription = "Equalizer",
+                                size = quickButtonSize,
+                                active = settings.eqEnabled,
+                                onClick = {
+                                    controlsVisible = false
+                                    showEqualizerDialog = true
+                                }
+                            )
+                        }
+
+                        Spacer(Modifier.height(10.dp))
 
                         // Seekbar Row aligned strictly to the left/right optical rails
                         Row(
@@ -2607,37 +2481,6 @@ private fun CirclePainterToolButton(
     }
 }
 
-@Composable
-private fun LabeledPainterCircleTool(
-    painter: Painter,
-    label: String,
-    size: Dp,
-    active: Boolean,
-    onClick: () -> Unit
-) {
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        modifier = Modifier.width(62.dp)
-    ) {
-        CirclePainterToolButton(
-            painter = painter,
-            contentDescription = label,
-            size = size,
-            active = active,
-            onClick = onClick
-        )
-        Spacer(Modifier.height(4.dp))
-        Text(
-            text = label,
-            color = if (active) MaxGreen else Color.White.copy(alpha = 0.9f),
-            fontSize = 11.sp,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            textAlign = TextAlign.Center
-        )
-    }
-}
-
 @kotlin.OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun CircleToolButton(
@@ -2672,41 +2515,6 @@ private fun CircleToolButton(
             contentDescription = contentDescription,
             tint = iconTint,
             modifier = Modifier.size(20.dp)
-        )
-    }
-}
-
-@Composable
-private fun LabeledCircleTool(
-    icon: ImageVector,
-    label: String,
-    size: Dp,
-    active: Boolean,
-    highlighted: Boolean = false,
-    onClick: () -> Unit,
-    onLongClick: (() -> Unit)? = null
-) {
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        modifier = Modifier.width(62.dp)
-    ) {
-        CircleToolButton(
-            icon = icon,
-            contentDescription = label,
-            size = size,
-            active = active,
-            highlighted = highlighted,
-            onClick = onClick,
-            onLongClick = onLongClick
-        )
-        Spacer(Modifier.height(4.dp))
-        Text(
-            text = label,
-            color = if (active || highlighted) MaxGreen else Color.White.copy(alpha = 0.9f),
-            fontSize = 11.sp,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            textAlign = TextAlign.Center
         )
     }
 }
