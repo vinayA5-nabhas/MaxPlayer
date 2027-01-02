@@ -98,6 +98,9 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.analytics.AnalyticsListener
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.extractor.DefaultExtractorsFactory
+import androidx.media3.extractor.mkv.MatroskaExtractor
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.PlayerView
@@ -163,6 +166,9 @@ fun PlayerScreen(
     val title = currentEntry.title
     var resolvedUri by remember(mediaUri) { mutableStateOf(mediaUri) }
     var triedAlternateUri by remember(mediaUri) { mutableStateOf(false) }
+    var disableMkvCuesSeek by remember(mediaUri) { mutableStateOf(false) }
+    var retryNonce by remember(mediaUri) { mutableIntStateOf(0) }
+    var playbackFailure by remember(mediaUri) { mutableStateOf<PlaybackErrorDiagnosis?>(null) }
 
     var decoderMode by remember { mutableStateOf(settings.defaultDecoder) }
     var audioDelayMs by remember { mutableLongStateOf(0L) }
@@ -324,7 +330,7 @@ fun PlayerScreen(
     }
 
     // Build ExoPlayer with NextLib FFmpeg/libass OR SyncRenderersFactory when audio delay is active
-    val exoPlayer = remember(resolvedUri, decoderMode, useSyncEngine, externalSubtitleUri) {
+    val exoPlayer = remember(resolvedUri, decoderMode, useSyncEngine, externalSubtitleUri, disableMkvCuesSeek, retryNonce) {
         val renderersFactory = if (useSyncEngine) {
             SyncRenderersFactory(context, audioOffsetUs).apply {
                 setEnableDecoderFallback(true)
@@ -351,6 +357,13 @@ fun PlayerScreen(
             }
         }
 
+        val extractorsFactory = DefaultExtractorsFactory().apply {
+            setConstantBitrateSeekingEnabled(true)
+            if (disableMkvCuesSeek) {
+                setMatroskaExtractorFlags(MatroskaExtractor.FLAG_DISABLE_SEEK_FOR_CUES)
+            }
+        }
+
         val mediaItemBuilder = MediaItem.Builder().setUri(resolvedUri)
         externalSubtitleUri?.let { subUri ->
             val pathLower = subUri.toString().lowercase()
@@ -369,6 +382,7 @@ fun PlayerScreen(
 
         ExoPlayer.Builder(context)
             .setRenderersFactory(renderersFactory)
+            .setMediaSourceFactory(DefaultMediaSourceFactory(context, extractorsFactory))
             .build().apply {
                 val trackParams = trackSelectionParameters.buildUpon()
                     .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, !settings.subtitlesEnabled && externalSubtitleUri == null)
@@ -432,42 +446,71 @@ fun PlayerScreen(
             }
 
             override fun onPlaybackStateChanged(playbackState: Int) {
-                if (playbackState == Player.STATE_ENDED && settings.autoPlayNext && currentIndex < mutableQueue.lastIndex) {
+                if (playbackState == Player.STATE_READY) {
+                    playbackFailure = null
+                    if (disableMkvCuesSeek) {
+                        statusBanner = "Playing partial file — seeking may be limited"
+                    }
+                } else if (playbackState == Player.STATE_ENDED && playbackFailure == null && settings.autoPlayNext && currentIndex < mutableQueue.lastIndex) {
                     seekOnRebuildMs = 0L
                     currentIndex += 1
                 }
             }
 
             override fun onPlayerError(error: PlaybackException) {
+                val errorChainMsgs = generateSequence<Throwable>(error) { it.cause }
+                    .mapNotNull { it.message }
+                    .joinToString(" | ")
+                val isVarintOrMkvCueFailure = errorChainMsgs.contains("varint", ignoreCase = true) ||
+                    errorChainMsgs.contains("ebml", ignoreCase = true) ||
+                    errorChainMsgs.contains("matroska", ignoreCase = true) ||
+                    error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED
+
                 val isIoError = error.errorCode in 2000..2008
-                if (isIoError) {
-                    if (!triedAlternateUri) {
-                        triedAlternateUri = true
-                        val altUri = MediaRepository.resolveAlternateVideoUri(context, resolvedUri, currentEntry.filePath)
-                        if (altUri != null && altUri != resolvedUri) {
-                            seekOnRebuildMs = exoPlayer.currentPosition.coerceAtLeast(0L)
-                            resolvedUri = altUri
-                            return
-                        }
+                val isParsingError = error.errorCode in 3001..3004
+                val isDecoderOrAudioError = error.errorCode in 4001..4005 || error.errorCode in 5001..5002
+
+                // 1. Partial/sequential MKV recovery: skip seeking to missing end-of-file Cues index
+                if (isVarintOrMkvCueFailure && !disableMkvCuesSeek) {
+                    seekOnRebuildMs = exoPlayer.currentPosition.coerceAtLeast(0L)
+                    disableMkvCuesSeek = true
+                    statusBanner = "Trying partial-file playback mode..."
+                    return
+                }
+
+                // 2. Local I/O URI failover (file:// <-> content://)
+                if (isIoError && !triedAlternateUri) {
+                    triedAlternateUri = true
+                    val altUri = MediaRepository.resolveAlternateVideoUri(context, resolvedUri, currentEntry.filePath)
+                    if (altUri != null && altUri != resolvedUri) {
+                        seekOnRebuildMs = exoPlayer.currentPosition.coerceAtLeast(0L)
+                        resolvedUri = altUri
+                        return
                     }
-                    statusBanner = MediaRepository.diagnosePlaybackIoError(
-                        context = context,
-                        uri = resolvedUri,
-                        knownFilePath = currentEntry.filePath,
-                        errorCause = error.cause
-                    )
-                } else if (decoderMode != DecoderMode.SW) {
+                }
+
+                // 3. Hardware decoder failure -> switch to SW (FFmpeg). Never waste SW switch on container/I/O failures!
+                if (!isIoError && !isParsingError && (isDecoderOrAudioError || decoderMode != DecoderMode.SW) && decoderMode != DecoderMode.SW) {
                     seekOnRebuildMs = exoPlayer.currentPosition.coerceAtLeast(0L)
                     statusBanner = "Hardware decoder failed — switched to SW (FFmpeg)"
                     decoderMode = DecoderMode.SW
-                } else {
-                    val detail = error.cause?.localizedMessage?.take(60)
-                    statusBanner = if (!detail.isNullOrBlank()) {
-                        "Playback error: ${error.errorCodeName} ($detail)"
-                    } else {
-                        "Playback error: ${error.errorCodeName}"
-                    }
+                    return
                 }
+
+                // 4. Unrecoverable failure -> show clean, actionable Error Card (keep controls & Back visible)
+                isPlaying = false
+                isPlayWhenReady = false
+                controlsVisible = true
+                statusBanner = null
+                playbackFailure = MediaRepository.diagnosePlaybackFailure(
+                    context = context,
+                    uri = resolvedUri,
+                    knownFilePath = currentEntry.filePath,
+                    errorCode = error.errorCode,
+                    errorCodeName = error.errorCodeName,
+                    error = error,
+                    triedPartialMkvMode = disableMkvCuesSeek
+                )
             }
         }
 
@@ -1285,6 +1328,112 @@ fun PlayerScreen(
             }
         }
 
+        // Clean Centered Playback Error Card (replaces dead black screen on incomplete/corrupted files)
+        playbackFailure?.let { failure ->
+            if (!isInPipMode) {
+                Surface(
+                    color = Color(0xEB14181D),
+                    shape = RoundedCornerShape(22.dp),
+                    border = BorderStroke(
+                        width = 1.dp,
+                        color = if (failure.isIncompleteFile) Color(0xFFFFB74D).copy(alpha = 0.45f)
+                        else Color(0xFFEF5350).copy(alpha = 0.45f)
+                    ),
+                    shadowElevation = 10.dp,
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .widthIn(min = 260.dp, max = 420.dp)
+                        .padding(horizontal = 24.dp)
+                        .pointerInput(Unit) {
+                            awaitEachGesture { awaitFirstDown(requireUnconsumed = false) }
+                        }
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 22.dp, vertical = 20.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    if (failure.isIncompleteFile) Color(0xFFFFB74D).copy(alpha = 0.16f)
+                                    else Color(0xFFEF5350).copy(alpha = 0.16f)
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = if (failure.isIncompleteFile) Icons.Default.DownloadForOffline else Icons.Default.ErrorOutline,
+                                contentDescription = null,
+                                tint = if (failure.isIncompleteFile) Color(0xFFFFB74D) else Color(0xFFEF5350),
+                                modifier = Modifier.size(26.dp)
+                            )
+                        }
+
+                        Text(
+                            text = failure.title,
+                            color = Color.White,
+                            fontSize = 17.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            textAlign = TextAlign.Center
+                        )
+
+                        Text(
+                            text = failure.message,
+                            color = Color.White.copy(alpha = 0.78f),
+                            fontSize = 13.sp,
+                            lineHeight = 18.sp,
+                            textAlign = TextAlign.Center
+                        )
+
+                        Spacer(Modifier.height(4.dp))
+
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            OutlinedButton(
+                                onClick = onClose,
+                                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.25f))
+                            ) {
+                                Text("Back", color = Color.White, fontSize = 13.sp)
+                            }
+
+                            Button(
+                                onClick = {
+                                    playbackFailure = null
+                                    triedAlternateUri = false
+                                    disableMkvCuesSeek = false
+                                    seekOnRebuildMs = 0L
+                                    retryNonce += 1
+                                },
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = MaxGreen,
+                                    contentColor = Color.Black
+                                )
+                            ) {
+                                Text("Retry", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                            }
+
+                            if (currentIndex < mutableQueue.lastIndex) {
+                                OutlinedButton(
+                                    onClick = {
+                                        playbackFailure = null
+                                        seekOnRebuildMs = 0L
+                                        currentIndex += 1
+                                    },
+                                    border = BorderStroke(1.dp, MaxGreen.copy(alpha = 0.60f))
+                                ) {
+                                    Text("Next", color = MaxGreen, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         // Persistent Paused Indicator when player is locked (never disappears until playback resumes or unlocked)
         AnimatedVisibility(
             visible = isLocked && !isPlayWhenReady && !isInPipMode && !showResumePrompt,
@@ -1918,7 +2067,17 @@ fun PlayerScreen(
                                         .border(1.8.dp, Color.White, CircleShape)
                                         .background(Color.Black.copy(alpha = 0.35f))
                                         .clickable {
-                                            if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
+                                            if (playbackFailure != null) {
+                                                playbackFailure = null
+                                                triedAlternateUri = false
+                                                disableMkvCuesSeek = false
+                                                seekOnRebuildMs = 0L
+                                                retryNonce += 1
+                                            } else if (exoPlayer.isPlaying) {
+                                                exoPlayer.pause()
+                                            } else {
+                                                exoPlayer.play()
+                                            }
                                         },
                                     contentAlignment = Alignment.Center
                                 ) {

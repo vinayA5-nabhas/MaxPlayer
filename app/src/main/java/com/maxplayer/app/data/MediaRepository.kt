@@ -17,6 +17,12 @@ import org.json.JSONObject
 import java.io.File
 import java.util.Locale
 
+data class PlaybackErrorDiagnosis(
+    val title: String,
+    val message: String,
+    val isIncompleteFile: Boolean = false
+)
+
 object MediaRepository {
 
     private val VIDEO_EXTENSIONS = setOf(
@@ -1083,53 +1089,151 @@ object MediaRepository {
     }
 
     /**
-     * Produces a clear, user-readable explanation for I/O playback failures.
+     * Inspects the first bytes of a local file to detect pre-allocated (zero-filled)
+     * or empty downloads before displaying an error message.
      */
-    fun diagnosePlaybackIoError(
+    private fun isHeaderAllZeroBytes(context: Context, uri: Uri, diskFile: File?): Boolean {
+        val buf = ByteArray(128)
+        val readCount = runCatching {
+            if (diskFile != null && diskFile.exists() && diskFile.canRead()) {
+                diskFile.inputStream().use { it.read(buf) }
+            } else if (uri.scheme == "content") {
+                context.contentResolver.openInputStream(uri)?.use { it.read(buf) } ?: -1
+            } else {
+                -1
+            }
+        }.getOrDefault(-1)
+
+        if (readCount <= 0) return false
+        for (i in 0 until readCount) {
+            if (buf[i].toInt() != 0) return false
+        }
+        return true
+    }
+
+    /**
+     * Produces a clear, user-friendly title and message explaining why playback failed.
+     */
+    fun diagnosePlaybackFailure(
         context: Context,
         uri: Uri,
         knownFilePath: String?,
-        errorCause: Throwable?
-    ): String {
-        val rootCause = generateSequence(errorCause) { it.cause }.lastOrNull()
-        val causeName = rootCause?.javaClass?.simpleName.orEmpty()
-        val causeMsg = rootCause?.message.orEmpty()
+        errorCode: Int,
+        errorCodeName: String,
+        error: Throwable?,
+        triedPartialMkvMode: Boolean
+    ): PlaybackErrorDiagnosis {
+        val chain = generateSequence(error) { it.cause }.toList()
+        val combinedMessages = chain.mapNotNull { it.message }.joinToString(" | ")
+        val combinedTypes = chain.joinToString(" | ") { it.javaClass.simpleName }
+
+        val isNetwork = uri.scheme.equals("http", ignoreCase = true) ||
+            uri.scheme.equals("https", ignoreCase = true) ||
+            uri.scheme.equals("rtsp", ignoreCase = true)
+
+        if (isNetwork) {
+            return PlaybackErrorDiagnosis(
+                title = "Stream connection failed",
+                message = "Could not load this network stream. Check your internet connection or verify that the link is still active."
+            )
+        }
 
         val diskFile = knownFilePath?.takeIf { it.isNotBlank() }?.let { File(it) }
             ?: resolvePhysicalFile(context, uri)
 
-        return when {
-            causeName.contains("Security", ignoreCase = true) ||
-                causeMsg.contains("EACCES", ignoreCase = true) ||
-                causeMsg.contains("Permission", ignoreCase = true) -> {
-                if (!hasAllFilesPermission()) {
-                    "Permission denied — enable All files access in Settings"
+        val isPermissionError = combinedTypes.contains("Security", ignoreCase = true) ||
+            combinedMessages.contains("EACCES", ignoreCase = true) ||
+            combinedMessages.contains("Permission", ignoreCase = true)
+
+        if (isPermissionError) {
+            return PlaybackErrorDiagnosis(
+                title = "Storage permission required",
+                message = if (!hasAllFilesPermission()) {
+                    "Android blocked access to this file. Enable All files access in Settings → General, then try again."
                 } else {
-                    "Cannot access file — check storage permissions"
+                    "Cannot access this file. Check that storage permissions are enabled for Max Player."
                 }
-            }
-            diskFile != null && !diskFile.exists() -> {
-                "Video file not found (moved or deleted) — pull down to refresh"
-            }
-            diskFile != null && diskFile.exists() && !diskFile.canRead() -> {
-                if (!hasAllFilesPermission()) {
-                    "Storage access blocked — enable All files access in Settings"
-                } else {
-                    "File is unreadable or locked by another app"
-                }
-            }
-            diskFile != null && diskFile.length() == 0L -> {
-                "Video file is empty (0 bytes) or still downloading"
-            }
-            !hasAllFilesPermission() -> {
-                "Cannot open video — enable All files access in Settings → General"
-            }
-            causeMsg.isNotBlank() -> {
-                "Cannot read video: ${causeMsg.take(80)}"
-            }
-            else -> {
-                "Cannot read video — file may be incomplete or corrupted"
-            }
+            )
         }
+
+        if (diskFile != null && !diskFile.exists()) {
+            return PlaybackErrorDiagnosis(
+                title = "Video file not found",
+                message = "This video was moved or deleted from your device. Pull down on the Home screen to refresh your library."
+            )
+        }
+
+        if (diskFile != null && diskFile.exists() && !diskFile.canRead()) {
+            return PlaybackErrorDiagnosis(
+                title = "Cannot read video file",
+                message = if (!hasAllFilesPermission()) {
+                    "Storage access is restricted. Enable All files access in Settings → General and try again."
+                } else {
+                    "This file is currently unreadable or locked by another app."
+                }
+            )
+        }
+
+        if (diskFile != null && diskFile.length() == 0L) {
+            return PlaybackErrorDiagnosis(
+                title = "Incomplete download",
+                message = "This video file is empty (0 bytes) or hasn't finished downloading yet.",
+                isIncompleteFile = true
+            )
+        }
+
+        // Check if the file starts with all zero bytes (classic unfinished/pre-allocated torrent)
+        if (isHeaderAllZeroBytes(context, uri, diskFile)) {
+            return PlaybackErrorDiagnosis(
+                title = "Incomplete download",
+                message = "This file appears to be pre-allocated or still downloading (its header is empty). Wait for the download to reach 100% or run a force recheck in your download app, then tap Retry.",
+                isIncompleteFile = true
+            )
+        }
+
+        val isVarintOrMkvCorruption = combinedMessages.contains("varint", ignoreCase = true) ||
+            combinedMessages.contains("ebml", ignoreCase = true) ||
+            combinedMessages.contains("matroska", ignoreCase = true) ||
+            combinedMessages.contains("Invalid element", ignoreCase = true)
+
+        if (isVarintOrMkvCorruption || (triedPartialMkvMode && errorCode in 3001..3004)) {
+            return PlaybackErrorDiagnosis(
+                title = "Incomplete or corrupted video",
+                message = "Missing or damaged video data was found inside this file. If it came from a torrent or browser download, run a force recheck to make sure it reached 100%.",
+                isIncompleteFile = true
+            )
+        }
+
+        if (errorCode == 3003 || combinedMessages.contains("None of the available extractors", ignoreCase = true)) {
+            return PlaybackErrorDiagnosis(
+                title = "Unsupported or corrupted file",
+                message = "This file doesn't contain a valid video header. It may still be downloading, corrupted, or saved in an unsupported format.",
+                isIncompleteFile = true
+            )
+        }
+
+        if (errorCode in 3001..3004) {
+            return PlaybackErrorDiagnosis(
+                title = "Corrupted video file",
+                message = "The video container could not be read properly. Try re-downloading the file.",
+                isIncompleteFile = true
+            )
+        }
+
+        if (errorCode in 2000..2008) {
+            return PlaybackErrorDiagnosis(
+                title = "Unable to read video",
+                message = if (!hasAllFilesPermission()) {
+                    "Could not open this video. Enable All files access in Settings → General and try again."
+                } else {
+                    "Could not read data from this video. The file may be incomplete, corrupted, or on disconnected storage."
+                }
+            )
+        }
+
+        return PlaybackErrorDiagnosis(
+            title = "Unable to play video",
+            message = "Playback stopped unexpectedly ($errorCodeName). Tap Retry or try switching the decoder."
+        )
     }
 }

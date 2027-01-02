@@ -96,6 +96,7 @@ dependencies {
     implementation("androidx.media3:media3-exoplayer-dash:$media3Version")
     implementation("androidx.media3:media3-ui:$media3Version")
     implementation("androidx.media3:media3-common:$media3Version")
+    implementation("androidx.media3:media3-extractor:$media3Version")
     implementation("androidx.media3:media3-session:$media3Version")
     implementation("io.github.anilbeesetti:nextlib-media3ext:1.11.1-0.19.0")
 }

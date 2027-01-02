@@ -1,4 +1,4 @@
 ### What's New
-- **Fixed `ERROR_CODE_IO_UNSPECIFIED` Video Playback & Missing Thumbnails:** Improved how Max Player reads local MKV and MP4 files across Android versions—using direct file access when All Files Access is granted and automatically falling back between MediaStore and direct file paths if a video fails to open, with clear error messages if permissions are missing or a file is incomplete.
-- **Real Album Art in Audio Player:** Songs, albums, search results, playlists, the mini player, Now Playing screen, and media notifications now show real cover art.
-- **GitHub Update Notifications & Precision Seekbar:** Automatic update notifications with in-app APK download plus the new split-gap emerald video seekbar.
+- **Partial & Sequential MKV Playback Support:** When opening an `.mkv` video whose end-of-file index is missing (such as a partially downloaded file), Max Player now automatically retries in partial-file mode so playback can still start instead of failing at `00:00`.
+- **Smart Error Handling & Clear Playback Error Card:** Replaced confusing raw error codes and dead black screens with a clean on-screen error card that identifies incomplete/pre-allocated downloads, corrupted files, missing files, or storage permission issues—complete with one-tap **Retry**, **Next**, and **Back** buttons.
+- **Smarter Decoder Fallback:** Hardware-to-software (`HW+ → SW`) fallback now triggers only for actual decoder failures instead of container or file-reading errors.
