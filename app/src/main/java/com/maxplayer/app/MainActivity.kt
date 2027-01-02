@@ -26,7 +26,19 @@ import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.OptIn
 import androidx.annotation.RequiresApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -44,8 +56,12 @@ import com.maxplayer.app.ui.screens.HomeScreen
 import com.maxplayer.app.ui.screens.PlayerScreen
 import com.maxplayer.app.ui.screens.SettingsScreen
 import com.maxplayer.app.ui.screens.SplashScreen
+import com.maxplayer.app.ui.components.loadAudioArtworkBytes
+import com.maxplayer.app.ui.theme.MaxGreen
 import com.maxplayer.app.ui.theme.MaxPlayerTheme
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -56,9 +72,11 @@ class MainActivity : ComponentActivity() {
         const val ACTION_PIP_PLAY_PAUSE = "com.maxplayer.app.ACTION_PIP_PLAY_PAUSE"
         const val ACTION_PIP_REWIND = "com.maxplayer.app.ACTION_PIP_REWIND"
         const val ACTION_PIP_FORWARD = "com.maxplayer.app.ACTION_PIP_FORWARD"
+        const val EXTRA_SHOW_UPDATE_DIALOG = "com.maxplayer.app.EXTRA_SHOW_UPDATE_DIALOG"
     }
 
     private val pipState = mutableStateOf(false)
+    private val openUpdateSignal = mutableIntStateOf(0)
     private var isVideoActive = false
     private var isVideoPlaying = false
     private var autoPipEnabled = true
@@ -169,6 +187,13 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        if (intent.getBooleanExtra(EXTRA_SHOW_UPDATE_DIALOG, false)) {
+            openUpdateSignal.intValue += 1
+        }
+    }
+
     override fun onDestroy() {
         runCatching { unregisterReceiver(pipActionReceiver) }
         super.onDestroy()
@@ -242,12 +267,14 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun AudioItem.toMediaItem(): MediaItem {
+    private fun AudioItem.toMediaItem(artworkBytes: ByteArray? = null): MediaItem {
         val metaBuilder = MediaMetadata.Builder()
             .setTitle(title)
             .setArtist(artist)
             .setAlbumTitle(album)
-        if (albumId > 0L) {
+        if (artworkBytes != null && artworkBytes.isNotEmpty()) {
+            metaBuilder.setArtworkData(artworkBytes, MediaMetadata.PICTURE_TYPE_FRONT_COVER)
+        } else if (albumId > 0L) {
             val artUri = ContentUris.withAppendedId(
                 Uri.parse("content://media/external/audio/albumart"),
                 albumId
@@ -294,6 +321,9 @@ class MainActivity : ComponentActivity() {
             var showSettings by remember { mutableStateOf(false) }
             var showFullEqualizer by remember { mutableStateOf(false) }
             var pendingOpenPrivacy by remember { mutableStateOf(false) }
+            var availableUpdate by remember { mutableStateOf<AppUpdateInfo?>(null) }
+            var showUpdateDialog by remember { mutableStateOf(false) }
+            val launchedFromUpdateNotif = remember { intent?.getBooleanExtra(EXTRA_SHOW_UPDATE_DIALOG, false) == true }
 
             autoPipEnabled = settings.autoPip
 
@@ -364,14 +394,22 @@ class MainActivity : ComponentActivity() {
                 fun startAudioQueueOnController(controller: MediaController, queue: List<AudioItem>, startIndex: Int) {
                     if (queue.isEmpty()) return
                     val safeIdx = startIndex.coerceIn(0, queue.lastIndex)
-                    val items = queue.map { it.toMediaItem() }
-                    controller.setMediaItems(items, safeIdx, 0L)
-                    controller.prepare()
-                    controller.play()
-                    playingAudio = queue[safeIdx]
+                    val targetTrack = queue[safeIdx]
+                    playingAudio = targetTrack
                     audioPositionMs = 0L
-                    audioDurationMs = queue[safeIdx].durationMs
-                    AudioPlaybackService.updateAudioEffects(settings)
+                    audioDurationMs = targetTrack.durationMs
+                    scope.launch {
+                        val artBytes = withContext(Dispatchers.IO) {
+                            loadAudioArtworkBytes(applicationContext, targetTrack.uri, targetTrack.albumId)
+                        }
+                        val items = queue.mapIndexed { idx, track ->
+                            track.toMediaItem(artworkBytes = if (idx == safeIdx) artBytes else null)
+                        }
+                        controller.setMediaItems(items, safeIdx, 0L)
+                        controller.prepare()
+                        controller.play()
+                        AudioPlaybackService.updateAudioEffects(settings)
+                    }
                 }
 
                 DisposableEffect(Unit) {
@@ -527,6 +565,54 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
+                // Automatic GitHub release check: notifies user once per new version + shows in-app update dialog
+                LaunchedEffect(showSplash) {
+                    if (!showSplash && availableUpdate == null) {
+                        delay(1200L)
+                        val found = UpdateChecker.checkForUpdate(BuildConfig.VERSION_NAME)
+                        if (found != null) {
+                            availableUpdate = found
+                            if (prefsManager.getLastNotifiedUpdateTag() != found.tagName) {
+                                UpdateChecker.postUpdateNotification(this@MainActivity, found)
+                                prefsManager.setLastNotifiedUpdateTag(found.tagName)
+                            }
+                            if (launchedFromUpdateNotif || prefsManager.getSkippedUpdateTag() != found.tagName) {
+                                showUpdateDialog = true
+                            }
+                        }
+                    }
+                }
+
+                // Re-open update dialog if user taps the update notification while app is already open
+                LaunchedEffect(openUpdateSignal.intValue) {
+                    if (openUpdateSignal.intValue > 0) {
+                        val existing = availableUpdate ?: UpdateChecker.checkForUpdate(BuildConfig.VERSION_NAME)
+                        if (existing != null) {
+                            availableUpdate = existing
+                            showUpdateDialog = true
+                        }
+                    }
+                }
+
+                fun checkForUpdatesManually() {
+                    Toast.makeText(this@MainActivity, "Checking GitHub for updates...", Toast.LENGTH_SHORT).show()
+                    scope.launch {
+                        val found = UpdateChecker.checkForUpdate(BuildConfig.VERSION_NAME)
+                        if (found != null) {
+                            availableUpdate = found
+                            showUpdateDialog = true
+                            UpdateChecker.postUpdateNotification(this@MainActivity, found)
+                            prefsManager.setLastNotifiedUpdateTag(found.tagName)
+                        } else {
+                            Toast.makeText(
+                                this@MainActivity,
+                                "You're on the latest version (v${BuildConfig.VERSION_NAME})",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        }
+                    }
+                }
+
                 LaunchedEffect(Unit) {
                     if (showSplash) {
                         val splashStart = System.currentTimeMillis()
@@ -631,6 +717,7 @@ class MainActivity : ComponentActivity() {
                             onRescanMedia = { scanMediaInBackground(showPullSpinner = false) },
                             onOpenAllFilesSettings = { openAllFilesAccessSettings() },
                             onRequestRuntimePermissions = { requestRuntimePermissions() },
+                            onCheckForUpdates = { checkForUpdatesManually() },
                             onOpenEqualizer = { showFullEqualizer = true },
                             onOpenPrivacy = {
                                 showSettings = false
@@ -878,6 +965,76 @@ class MainActivity : ComponentActivity() {
                             onExitApp = { finish() }
                         )
                     }
+                }
+
+                // In-App GitHub Update Available Dialog
+                val updateInfo = availableUpdate
+                if (showUpdateDialog && updateInfo != null && activeQueue == null) {
+                    AlertDialog(
+                        onDismissRequest = { showUpdateDialog = false },
+                        title = {
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text(
+                                    text = "Update Available",
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Surface(
+                                    color = MaxGreen.copy(alpha = 0.18f),
+                                    shape = RoundedCornerShape(8.dp)
+                                ) {
+                                    Text(
+                                        text = "v${BuildConfig.VERSION_NAME}  →  ${updateInfo.tagName}",
+                                        color = MaxGreen,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                    )
+                                }
+                            }
+                        },
+                        text = {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(max = 260.dp)
+                                    .verticalScroll(rememberScrollState()),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = updateInfo.releaseNotes,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        },
+                        confirmButton = {
+                            Button(
+                                onClick = {
+                                    showUpdateDialog = false
+                                    val started = UpdateChecker.downloadUpdateApk(this@MainActivity, updateInfo)
+                                    if (started) {
+                                        Toast.makeText(
+                                            this@MainActivity,
+                                            "Downloading ${updateInfo.apkFileName ?: "Max Player update"} to Downloads...",
+                                            Toast.LENGTH_LONG
+                                        ).show()
+                                    }
+                                },
+                                colors = ButtonDefaults.buttonColors(containerColor = MaxGreen, contentColor = Color.Black)
+                            ) {
+                                Text("Download", fontWeight = FontWeight.SemiBold)
+                            }
+                        },
+                        dismissButton = {
+                            Row {
+                                TextButton(onClick = {
+                                    prefsManager.setSkippedUpdateTag(updateInfo.tagName)
+                                    showUpdateDialog = false
+                                }) { Text("Skip") }
+                                TextButton(onClick = { showUpdateDialog = false }) { Text("Later") }
+                            }
+                        }
+                    )
                 }
             }
         }

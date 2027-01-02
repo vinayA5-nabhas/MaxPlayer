@@ -64,6 +64,8 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.media3.common.Player
 import com.maxplayer.app.data.*
+import com.maxplayer.app.ui.components.AudioArtworkBox
+import com.maxplayer.app.ui.components.SharedAudioArtCache
 import com.maxplayer.app.ui.components.SharedThumbnailCache
 import com.maxplayer.app.ui.components.SharedThumbnailDispatcher
 import com.maxplayer.app.ui.components.loadVideoThumbnailFrame
@@ -800,15 +802,15 @@ fun HomeScreen(
                                         .padding(start = 10.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(38.dp)
-                                            .clip(RoundedCornerShape(10.dp))
-                                            .background(MaxGreen.copy(alpha = 0.16f)),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Icon(Icons.Default.MusicNote, null, tint = MaxGreen, modifier = Modifier.size(20.dp))
-                                    }
+                                    AudioArtworkBox(
+                                        uri = track.uri,
+                                        albumId = track.albumId,
+                                        cornerRadius = 10.dp,
+                                        iconSize = 20.dp,
+                                        targetPx = 160,
+                                        isHighlighted = true,
+                                        modifier = Modifier.size(40.dp)
+                                    )
                                     Spacer(Modifier.width(10.dp))
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(
@@ -1003,6 +1005,7 @@ fun HomeScreen(
                 isRefreshing = isRefreshing,
                 onRefresh = {
                     SharedThumbnailCache.clear()
+                    SharedAudioArtCache.clear()
                     onRefresh()
                 },
                 state = pullRefreshState,
@@ -1643,22 +1646,18 @@ fun HomeScreen(
 
                         Spacer(Modifier.height(12.dp))
 
-                        // Music Artwork Card
-                        Box(
+                        // Music Artwork Card (real embedded album art)
+                        AudioArtworkBox(
+                            uri = track.uri,
+                            albumId = track.albumId,
+                            cornerRadius = 24.dp,
+                            iconSize = 72.dp,
+                            targetPx = 512,
+                            isHighlighted = true,
                             modifier = Modifier
-                                .size(170.dp)
-                                .clip(RoundedCornerShape(24.dp))
-                                .background(MaxGreen.copy(alpha = 0.14f))
-                                .border(1.dp, MaxGreen.copy(alpha = 0.35f), RoundedCornerShape(24.dp)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.MusicNote,
-                                contentDescription = null,
-                                tint = MaxGreen,
-                                modifier = Modifier.size(72.dp)
-                            )
-                        }
+                                .size(184.dp)
+                                .border(1.dp, MaxGreen.copy(alpha = 0.35f), RoundedCornerShape(24.dp))
+                        )
 
                         Spacer(Modifier.height(18.dp))
 
@@ -2196,7 +2195,16 @@ private fun SearchScreen(
                                 ListItem(
                                     headlineContent = { Text(track.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                                     supportingContent = { Text("${track.artist} • ${MediaRepository.formatDuration(track.durationMs)}") },
-                                    leadingContent = { Icon(Icons.Default.MusicNote, null, tint = MaxGreen) },
+                                    leadingContent = {
+                                        AudioArtworkBox(
+                                            uri = track.uri,
+                                            albumId = track.albumId,
+                                            cornerRadius = 8.dp,
+                                            iconSize = 20.dp,
+                                            targetPx = 160,
+                                            modifier = Modifier.size(44.dp)
+                                        )
+                                    },
                                     trailingContent = {
                                         IconButton(onClick = { onAddToPlaylist(track.uri.toString()) }) {
                                             Icon(Icons.AutoMirrored.Filled.PlaylistAdd, contentDescription = "Add to playlist")
@@ -2757,20 +2765,16 @@ private fun MusicTab(
                                 .padding(horizontal = 10.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(44.dp)
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(if (isNowPlaying) MaxGreen.copy(alpha = 0.22f) else MaterialTheme.colorScheme.surfaceVariant),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = if (isNowPlaying && isAudioPlaying) Icons.Default.GraphicEq else Icons.Default.MusicNote,
-                                    contentDescription = null,
-                                    tint = MaxGreen,
-                                    modifier = Modifier.size(22.dp)
-                                )
-                            }
+                            AudioArtworkBox(
+                                uri = track.uri,
+                                albumId = track.albumId,
+                                cornerRadius = 10.dp,
+                                iconSize = 22.dp,
+                                targetPx = 180,
+                                isHighlighted = isNowPlaying,
+                                showPlayingOverlay = isNowPlaying && isAudioPlaying,
+                                modifier = Modifier.size(46.dp)
+                            )
                             Spacer(Modifier.width(12.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
@@ -2855,12 +2859,24 @@ private fun MusicTab(
                             .padding(horizontal = 10.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(
-                            imageVector = groupIcon,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(34.dp)
-                        )
+                        val repTrack = list.firstOrNull()
+                        if (subTab == 2 && repTrack != null) {
+                            AudioArtworkBox(
+                                uri = repTrack.uri,
+                                albumId = repTrack.albumId,
+                                cornerRadius = 10.dp,
+                                iconSize = 22.dp,
+                                targetPx = 180,
+                                modifier = Modifier.size(44.dp)
+                            )
+                        } else {
+                            Icon(
+                                imageVector = groupIcon,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(34.dp)
+                            )
+                        }
                         Spacer(Modifier.width(14.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
@@ -2919,7 +2935,16 @@ private fun PlaylistTab(
                     ListItem(
                         headlineContent = { Text(track.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                         supportingContent = { Text("Music • ${track.artist}") },
-                        leadingContent = { Icon(Icons.Default.MusicNote, null, tint = MaxGreen) },
+                        leadingContent = {
+                            AudioArtworkBox(
+                                uri = track.uri,
+                                albumId = track.albumId,
+                                cornerRadius = 8.dp,
+                                iconSize = 20.dp,
+                                targetPx = 160,
+                                modifier = Modifier.size(44.dp)
+                            )
+                        },
                         modifier = Modifier.clickable { onOpenAudio(track, playlistAudios) }
                     )
                 }

@@ -41,6 +41,7 @@ fun SettingsScreen(
     onRescanMedia: () -> Unit,
     onOpenAllFilesSettings: () -> Unit,
     onRequestRuntimePermissions: () -> Unit,
+    onCheckForUpdates: () -> Unit,
     onOpenEqualizer: () -> Unit,
     onOpenPrivacy: () -> Unit,
     onOpenNetworkStream: (String) -> Unit,
@@ -248,6 +249,14 @@ fun SettingsScreen(
                                 )
                             }
                         }
+                    )
+                }
+                item {
+                    ListItem(
+                        headlineContent = { Text("Check for updates") },
+                        supportingContent = { Text("Current version: v${BuildConfig.VERSION_NAME} • Check GitHub Releases") },
+                        leadingContent = { Icon(Icons.Default.SystemUpdate, null, tint = MaxGreen) },
+                        modifier = Modifier.clickable { onCheckForUpdates() }
                     )
                 }
                 item {

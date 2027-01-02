@@ -63,7 +63,9 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
@@ -181,9 +183,11 @@ fun PlayerScreen(
     var resizeMode by remember { mutableIntStateOf(if (settings.rememberRatio) settings.savedResizeMode else AspectRatioFrameLayout.RESIZE_MODE_FIT) }
 
     var positionMs by remember { mutableLongStateOf(0L) }
+    var bufferedMs by remember { mutableLongStateOf(0L) }
     var durationMs by remember { mutableLongStateOf(0L) }
     var isScrubbing by remember { mutableStateOf(false) }
     var scrubPositionMs by remember { mutableLongStateOf(0L) }
+    var scrubStartMs by remember { mutableLongStateOf(0L) }
 
     val savedPosForCurrent = remember(mediaUri) { getSavedPosition(mediaUri.toString()) }
     var seekOnRebuildMs by remember(mediaUri) {
@@ -477,6 +481,7 @@ fun PlayerScreen(
                 positionMs = exoPlayer.currentPosition.coerceAtLeast(0L)
             }
             durationMs = exoPlayer.duration.coerceAtLeast(0L)
+            bufferedMs = exoPlayer.bufferedPosition.coerceAtLeast(0L)
             currentClock = clockFormat.format(Date())
             batteryPct = bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY).coerceIn(0, 100)
 
@@ -1784,9 +1789,21 @@ fun PlayerScreen(
                                 modifier = Modifier.widthIn(min = 40.dp)
                             )
 
+                            val bufferedFrac = if (durationMs > 0L) {
+                                (bufferedMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
+                            } else 0f
+                            val scrubDeltaSec = (scrubPositionMs - scrubStartMs) / 1000L
+                            val scrubPreviewLabel = if (isScrubbing && durationMs > 0L) {
+                                val sign = if (scrubDeltaSec >= 0L) "+" else "-"
+                                "${MediaRepository.formatDuration(scrubPositionMs)}  ($sign${abs(scrubDeltaSec)}s)"
+                            } else ""
+
                             PlayerSeekBar(
                                 value = if (durationMs > 0L) (displayPos.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) else 0f,
+                                bufferedValue = bufferedFrac,
+                                scrubPreviewLabel = scrubPreviewLabel,
                                 onScrubStart = { frac ->
+                                    scrubStartMs = positionMs
                                     isScrubbing = true
                                     scrubPositionMs = (frac * durationMs).toLong()
                                 },
@@ -2555,6 +2572,8 @@ private fun VerticalGestureBarHud(
 @Composable
 private fun PlayerSeekBar(
     value: Float,
+    bufferedValue: Float = 0f,
+    scrubPreviewLabel: String = "",
     onScrubStart: (Float) -> Unit,
     onScrubChange: (Float) -> Unit,
     onScrubEnd: () -> Unit,
@@ -2565,9 +2584,22 @@ private fun PlayerSeekBar(
     val latestOnScrubChange by rememberUpdatedState(onScrubChange)
     val latestOnScrubEnd by rememberUpdatedState(onScrubEnd)
 
-    Box(
+    val animatedTrackHeight by animateDpAsState(
+        targetValue = if (dragging) 7.5.dp else 4.5.dp,
+        label = "seekTrackHeight"
+    )
+    val animatedCursorHeight by animateDpAsState(
+        targetValue = if (dragging) 22.dp else 16.dp,
+        label = "seekCursorHeight"
+    )
+    val animatedCursorWidth by animateDpAsState(
+        targetValue = if (dragging) 4.5.dp else 3.5.dp,
+        label = "seekCursorWidth"
+    )
+
+    BoxWithConstraints(
         modifier = modifier
-            .height(30.dp)
+            .height(34.dp)
             .pointerInput(Unit) {
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
@@ -2593,34 +2625,125 @@ private fun PlayerSeekBar(
             },
         contentAlignment = Alignment.Center
     ) {
+        val clampedValue = value.coerceIn(0f, 1f)
+        val clampedBuffered = bufferedValue.coerceIn(0f, 1f)
+
+        // Floating Scrub Time & Delta Preview Pill directly above the active cursor
+        if (dragging && scrubPreviewLabel.isNotEmpty()) {
+            val pillHalfW = 58.dp
+            val rawCenterX = maxWidth * clampedValue
+            val clampedOffsetX = (rawCenterX - pillHalfW).coerceIn(0.dp, (maxWidth - pillHalfW * 2).coerceAtLeast(0.dp))
+
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .align(Alignment.TopStart)
+                    .offset(x = clampedOffsetX, y = (-38).dp)
+            ) {
+                Surface(
+                    color = Color(0xE60E1318),
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.dp, MaxGreen.copy(alpha = 0.70f))
+                ) {
+                    Text(
+                        text = scrubPreviewLabel,
+                        color = Color.White,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                    )
+                }
+            }
+        }
+
+        // Precision Split-Gap Emerald Gradient Capsule + Vertical Glowing Cursor
         Canvas(modifier = Modifier.fillMaxSize()) {
             val centerY = size.height / 2f
-            val trackHeight = 3.dp.toPx()
-            val thumbRadius = if (dragging) 8.5.dp.toPx() else 6.5.dp.toPx()
-            val usableWidth = (size.width - thumbRadius * 2f).coerceAtLeast(1f)
-            val thumbX = thumbRadius + usableWidth * value.coerceIn(0f, 1f)
+            val trackH = animatedTrackHeight.toPx()
+            val trackR = CornerRadius(trackH / 2f, trackH / 2f)
+            val cursorW = animatedCursorWidth.toPx()
+            val cursorH = animatedCursorHeight.toPx()
+            val cursorR = CornerRadius(cursorW / 2f, cursorW / 2f)
+            val gap = 4.dp.toPx()
 
-            // Inactive track
-            drawLine(
-                color = Color.White.copy(alpha = 0.35f),
-                start = Offset(thumbRadius, centerY),
-                end = Offset(size.width - thumbRadius, centerY),
-                strokeWidth = trackHeight,
-                cap = StrokeCap.Round
-            )
-            // Active progress track
-            drawLine(
-                color = MaxGreen,
-                start = Offset(thumbRadius, centerY),
-                end = Offset(thumbX, centerY),
-                strokeWidth = trackHeight,
-                cap = StrokeCap.Round
-            )
-            // Crisp white circular thumb
-            drawCircle(
+            val padX = cursorW / 2f + 2.dp.toPx()
+            val usableW = (size.width - padX * 2f).coerceAtLeast(1f)
+            val cursorCenterX = padX + usableW * clampedValue
+            val topTrackY = centerY - trackH / 2f
+
+            // 1. Right segment (Inactive track + buffered rail, cleanly split after the cursor gap)
+            val rightStart = (cursorCenterX + cursorW / 2f + gap).coerceAtMost(size.width - padX)
+            val rightEnd = size.width - padX
+            val rightWidth = (rightEnd - rightStart).coerceAtLeast(0f)
+            if (rightWidth > 1f) {
+                drawRoundRect(
+                    color = Color.White.copy(alpha = 0.20f),
+                    topLeft = Offset(rightStart, topTrackY),
+                    size = Size(rightWidth, trackH),
+                    cornerRadius = trackR
+                )
+
+                val bufferedX = padX + usableW * clampedBuffered
+                val bufferedW = (bufferedX - rightStart).coerceIn(0f, rightWidth)
+                if (bufferedW > 1f) {
+                    drawRoundRect(
+                        color = Color.White.copy(alpha = 0.36f),
+                        topLeft = Offset(rightStart, topTrackY),
+                        size = Size(bufferedW, trackH),
+                        cornerRadius = trackR
+                    )
+                }
+            }
+
+            // 2. Left segment (Active emerald-to-mint gradient capsule, cleanly split before cursor gap)
+            val leftStart = padX
+            val leftEnd = (cursorCenterX - cursorW / 2f - gap).coerceAtLeast(leftStart)
+            val leftWidth = (leftEnd - leftStart).coerceAtLeast(0f)
+            if (leftWidth > 1f) {
+                drawRoundRect(
+                    brush = Brush.horizontalGradient(
+                        colors = listOf(Color(0xFF16A34A), MaxGreen, Color(0xFF34F598)),
+                        startX = leftStart,
+                        endX = leftEnd
+                    ),
+                    topLeft = Offset(leftStart, topTrackY),
+                    size = Size(leftWidth, trackH),
+                    cornerRadius = trackR
+                )
+            }
+
+            // 3. Subtle quarter-interval guide dots while actively scrubbing
+            if (dragging) {
+                val dotRadius = 1.6.dp.toPx()
+                for (q in 1..3) {
+                    val tickX = padX + usableW * (q * 0.25f)
+                    if (abs(tickX - cursorCenterX) > cursorW + gap + 4.dp.toPx()) {
+                        drawCircle(
+                            color = if (tickX < cursorCenterX) Color.Black.copy(alpha = 0.35f) else Color.White.copy(alpha = 0.45f),
+                            radius = dotRadius,
+                            center = Offset(tickX, centerY)
+                        )
+                    }
+                }
+            }
+
+            // 4. Soft emerald glow halo behind vertical cursor while scrubbing
+            if (dragging) {
+                drawRoundRect(
+                    color = MaxGreen.copy(alpha = 0.35f),
+                    topLeft = Offset(cursorCenterX - cursorW * 1.15f, centerY - cursorH / 2f - 2.dp.toPx()),
+                    size = Size(cursorW * 2.3f, cursorH + 4.dp.toPx()),
+                    cornerRadius = CornerRadius(cursorW, cursorW)
+                )
+            }
+
+            // 5. Crisp Vertical Precision Pill Cursor
+            drawRoundRect(
                 color = Color.White,
-                radius = thumbRadius,
-                center = Offset(thumbX, centerY)
+                topLeft = Offset(cursorCenterX - cursorW / 2f, centerY - cursorH / 2f),
+                size = Size(cursorW, cursorH),
+                cornerRadius = cursorR
             )
         }
     }

@@ -342,4 +342,14 @@ class PreferencesManager(context: Context) {
         }
         return arr.toString()
     }
+
+    fun getLastNotifiedUpdateTag(): String = prefs.getString("last_notified_update_tag", "") ?: ""
+    fun setLastNotifiedUpdateTag(tag: String) {
+        prefs.edit().putString("last_notified_update_tag", tag).apply()
+    }
+
+    fun getSkippedUpdateTag(): String = prefs.getString("skipped_update_tag", "") ?: ""
+    fun setSkippedUpdateTag(tag: String) {
+        prefs.edit().putString("skipped_update_tag", tag).apply()
+    }
 }
