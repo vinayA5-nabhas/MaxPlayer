@@ -1,4 +1,4 @@
 ### What's New
-- **Real Album Art & Thumbnails in Audio Player:** Songs, albums, search results, playlists, the floating mini player, the full Now Playing card, and the Android media notification now display real embedded cover artwork automatically.
-- **GitHub Update Notifications & In-App Downloader:** Max Player now checks GitHub Releases for newer versions, sends a notification when a new update is ready, and lets you download the right APK for your device directly inside the app (or check manually anytime under **Settings → General → Check for updates**).
-- **Unique Precision Split-Gap Video Seekbar:** Redesigned the video timeline into a split-gap emerald gradient capsule with a glowing vertical precision cursor, buffered progress rail, quarter-point scrub guides, and a floating timestamp + delta preview pill while dragging.
+- **Fixed `ERROR_CODE_IO_UNSPECIFIED` Video Playback & Missing Thumbnails:** Improved how Max Player reads local MKV and MP4 files across Android versions—using direct file access when All Files Access is granted and automatically falling back between MediaStore and direct file paths if a video fails to open, with clear error messages if permissions are missing or a file is incomplete.
+- **Real Album Art in Audio Player:** Songs, albums, search results, playlists, the mini player, Now Playing screen, and media notifications now show real cover art.
+- **GitHub Update Notifications & Precision Seekbar:** Automatic update notifications with in-app APK download plus the new split-gap emerald video seekbar.

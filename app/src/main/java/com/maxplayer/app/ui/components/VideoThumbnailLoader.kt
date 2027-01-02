@@ -3,12 +3,15 @@ package com.maxplayer.app.ui.components
 import android.content.Context
 import android.graphics.Bitmap
 import android.media.MediaMetadataRetriever
+import android.media.ThumbnailUtils
 import android.net.Uri
 import android.os.Build
 import android.util.LruCache
 import android.util.Size
+import com.maxplayer.app.data.MediaRepository
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import java.io.File
 
 object SharedThumbnailCache {
     private val cache = LruCache<String, Bitmap>(180)
@@ -72,15 +75,18 @@ private fun scaleThumbnailBitmap(src: Bitmap, maxWidth: Int = 320): Bitmap {
     }.getOrDefault(src)
 }
 
-fun loadVideoThumbnailFrame(context: Context, uri: Uri, durationMs: Long): Bitmap? {
+private fun extractWithRetriever(
+    context: Context,
+    targetUri: Uri,
+    durationMs: Long
+): Pair<Bitmap?, Bitmap?> {
     var fallbackDarkFrame: Bitmap? = null
-
     val retriever = MediaMetadataRetriever()
     try {
-        if (uri.scheme == "file" && uri.path != null) {
-            retriever.setDataSource(uri.path)
+        if (targetUri.scheme == "file" && targetUri.path != null) {
+            retriever.setDataSource(targetUri.path)
         } else {
-            retriever.setDataSource(context, uri)
+            retriever.setDataSource(context, targetUri)
         }
 
         val effectiveDurationMs = if (durationMs > 0L) {
@@ -125,7 +131,7 @@ fun loadVideoThumbnailFrame(context: Context, uri: Uri, durationMs: Long): Bitma
 
             if (!isMostlyBlackFrame(rawFrame)) {
                 fallbackDarkFrame?.recycle()
-                return rawFrame
+                return Pair(rawFrame, null)
             } else if (fallbackDarkFrame == null) {
                 fallbackDarkFrame = rawFrame
             } else {
@@ -133,21 +139,59 @@ fun loadVideoThumbnailFrame(context: Context, uri: Uri, durationMs: Long): Bitma
             }
         }
     } catch (_: Throwable) {
-        // Fall through to OS thumbnail fallback below
+        // Caller will try alternate URI / OS fallback
     } finally {
         runCatching { retriever.release() }
     }
+    return Pair(null, fallbackDarkFrame)
+}
 
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && uri.scheme == "content") {
-        val osThumb = runCatching {
-            context.contentResolver.loadThumbnail(uri, Size(320, 180), null)
-        }.getOrNull()
-        if (osThumb != null && !isMostlyBlackFrame(osThumb)) {
-            fallbackDarkFrame?.recycle()
-            return osThumb
+fun loadVideoThumbnailFrame(
+    context: Context,
+    uri: Uri,
+    durationMs: Long,
+    filePath: String? = null
+): Bitmap? {
+    var fallbackDarkFrame: Bitmap? = null
+
+    // 1. Try primary URI via MediaMetadataRetriever
+    val (bright1, dark1) = extractWithRetriever(context, uri, durationMs)
+    if (bright1 != null) return bright1
+    if (dark1 != null) fallbackDarkFrame = dark1
+
+    // 2. If primary URI failed completely, automatically try alternate URI (file:// <-> content://)
+    if (fallbackDarkFrame == null) {
+        val altUri = MediaRepository.resolveAlternateVideoUri(context, uri, filePath)
+        if (altUri != null && altUri != uri) {
+            val (bright2, dark2) = extractWithRetriever(context, altUri, durationMs)
+            if (bright2 != null) return bright2
+            if (dark2 != null) fallbackDarkFrame = dark2
         }
-        if (fallbackDarkFrame == null && osThumb != null) {
-            return osThumb
+    }
+
+    // 3. Android 10+ OS thumbnail fallback (works for both content:// and file://)
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        if (uri.scheme == "content") {
+            val osThumb = runCatching {
+                context.contentResolver.loadThumbnail(uri, Size(320, 180), null)
+            }.getOrNull()
+            if (osThumb != null && !isMostlyBlackFrame(osThumb)) {
+                fallbackDarkFrame?.recycle()
+                return osThumb
+            }
+            if (fallbackDarkFrame == null && osThumb != null) return osThumb
+        } else {
+            val diskPath = filePath ?: uri.path
+            if (!diskPath.isNullOrBlank()) {
+                val osFileThumb = runCatching {
+                    ThumbnailUtils.createVideoThumbnail(File(diskPath), Size(320, 180), null)
+                }.getOrNull()
+                if (osFileThumb != null && !isMostlyBlackFrame(osFileThumb)) {
+                    fallbackDarkFrame?.recycle()
+                    return osFileThumb
+                }
+                if (fallbackDarkFrame == null && osFileThumb != null) return osFileThumb
+            }
         }
     }
 

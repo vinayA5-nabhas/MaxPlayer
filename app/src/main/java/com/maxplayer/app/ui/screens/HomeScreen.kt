@@ -2260,6 +2260,7 @@ private fun SearchScreen(
                                         leadingContent = {
                                             VideoThumbnail(
                                                 uri = video.uri,
+                                                filePath = video.filePath,
                                                 durationMs = effectiveDur,
                                                 progress = progress,
                                                 modifier = Modifier.width(88.dp),
@@ -2455,6 +2456,7 @@ private fun VideoTab(
                                     // Real video frame thumbnail with duration overlay & resume progress bar
                                     VideoThumbnail(
                                         uri = video.uri,
+                                        filePath = video.filePath,
                                         durationMs = if (settings.showFieldDuration) effectiveDur else 0L,
                                         progress = if (settings.showFieldProgress) progress else 0f,
                                         modifier = Modifier.width(116.dp),
@@ -2992,6 +2994,7 @@ private fun VideoThumbnail(
     durationMs: Long,
     progress: Float,
     modifier: Modifier = Modifier,
+    filePath: String? = null,
     thumbnailHeight: androidx.compose.ui.unit.Dp = 66.dp
 ) {
     val context = LocalContext.current
@@ -3004,7 +3007,7 @@ private fun VideoThumbnail(
             bitmap = cached
         } else {
             val loaded = withContext(SharedThumbnailDispatcher) {
-                loadVideoThumbnailFrame(context, uri, durationMs)
+                loadVideoThumbnailFrame(context, uri, durationMs, filePath)
             }
             if (loaded != null) {
                 SharedThumbnailCache.put(key, loaded)

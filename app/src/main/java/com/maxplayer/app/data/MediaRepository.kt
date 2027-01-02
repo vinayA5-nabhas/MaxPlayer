@@ -187,7 +187,8 @@ object MediaRepository {
                         sizeBytes = cursor.getLong(sizeCol).coerceAtLeast(0L),
                         dateAddedSec = cursor.getLong(dateCol),
                         width = if (widthCol >= 0) cursor.getInt(widthCol) else 0,
-                        height = if (heightCol >= 0) cursor.getInt(heightCol) else 0
+                        height = if (heightCol >= 0) cursor.getInt(heightCol) else 0,
+                        filePath = rawPath
                     )
 
                     if (!rawPath.isNullOrBlank()) {
@@ -215,7 +216,11 @@ object MediaRepository {
                 val canonical = runCatching { file.canonicalPath }.getOrDefault(file.absolutePath)
                 val existing = mediaStoreByPath[canonical]
                 if (existing != null) {
-                    merged[canonical] = existing
+                    val preferFileUri = hasAllFilesPermission() && file.exists() && file.canRead()
+                    merged[canonical] = existing.copy(
+                        uri = if (preferFileUri) Uri.fromFile(file) else existing.uri,
+                        filePath = file.absolutePath
+                    )
                 } else {
                     val parent = file.parentFile
                     val folderName = parent?.name?.ifBlank { "Internal Storage" } ?: "Internal Storage"
@@ -251,15 +256,26 @@ object MediaRepository {
                         sizeBytes = file.length().coerceAtLeast(0L),
                         dateAddedSec = file.lastModified() / 1000L,
                         width = width,
-                        height = height
+                        height = height,
+                        filePath = file.absolutePath
                     )
                 }
             }
         }
 
-        // Include any MediaStore entries not visited on disk
+        // Include any MediaStore entries not visited on disk (skip ghost entries if All Files Access sees they are deleted)
+        val allFilesGranted = hasAllFilesPermission()
         mediaStoreByPath.forEach { (k, v) ->
-            if (k !in merged) merged[k] = v
+            if (k !in merged) {
+                val diskFile = File(k)
+                if (!allFilesGranted || diskFile.exists()) {
+                    val preferFileUri = allFilesGranted && diskFile.exists() && diskFile.canRead()
+                    merged[k] = v.copy(
+                        uri = if (preferFileUri) Uri.fromFile(diskFile) else v.uri,
+                        filePath = v.filePath ?: k
+                    )
+                }
+            }
         }
 
         (merged.values + fallbackList).sortedByDescending { it.dateAddedSec }
@@ -367,7 +383,8 @@ object MediaRepository {
                 val canonical = runCatching { file.canonicalPath }.getOrDefault(file.absolutePath)
                 val existing = mediaStoreByPath[canonical]
                 if (existing != null) {
-                    merged[canonical] = existing
+                    val preferFileUri = hasAllFilesPermission() && file.exists() && file.canRead()
+                    merged[canonical] = if (preferFileUri) existing.copy(uri = Uri.fromFile(file)) else existing
                 } else {
                     var title = file.nameWithoutExtension.ifBlank { file.name }
                     var artist = "Unknown Artist"
@@ -460,7 +477,8 @@ object MediaRepository {
                         sizeBytes = o.optLong("size", 0L),
                         dateAddedSec = o.optLong("date", 0L),
                         width = o.optInt("w", 0),
-                        height = o.optInt("h", 0)
+                        height = o.optInt("h", 0),
+                        filePath = o.optString("path", "").ifBlank { null }
                     )
                 )
             }
@@ -503,6 +521,7 @@ object MediaRepository {
                         put("date", v.dateAddedSec)
                         put("w", v.width)
                         put("h", v.height)
+                        if (!v.filePath.isNullOrBlank()) put("path", v.filePath)
                     }
                 )
             }
@@ -546,6 +565,8 @@ object MediaRepository {
             add(MediaStore.Video.Media.DATE_ADDED)
             add(MediaStore.Video.Media.WIDTH)
             add(MediaStore.Video.Media.HEIGHT)
+            @Suppress("DEPRECATION")
+            add(MediaStore.Video.Media.DATA)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 add(MediaStore.Video.Media.RELATIVE_PATH)
             }
@@ -567,6 +588,8 @@ object MediaRepository {
                 val dateCol = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.DATE_ADDED)
                 val widthCol = cursor.getColumnIndex(MediaStore.Video.Media.WIDTH)
                 val heightCol = cursor.getColumnIndex(MediaStore.Video.Media.HEIGHT)
+                @Suppress("DEPRECATION")
+                val dataCol = cursor.getColumnIndex(MediaStore.Video.Media.DATA)
                 val relPathCol = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                     cursor.getColumnIndex(MediaStore.Video.Media.RELATIVE_PATH)
                 } else -1
@@ -578,10 +601,15 @@ object MediaRepository {
                     val relPath = if (relPathCol >= 0) {
                         cursor.getString(relPathCol)?.trimEnd('/') ?: folder
                     } else folder
+                    val rawPath = if (dataCol >= 0) cursor.getString(dataCol) else null
+                    val diskFile = rawPath?.let { File(it) }
+                    val effectiveUri = if (hasAllFilesPermission() && diskFile != null && diskFile.exists() && diskFile.canRead()) {
+                        Uri.fromFile(diskFile)
+                    } else uri
                     list.add(
                         VideoItem(
                             id = id,
-                            uri = uri,
+                            uri = effectiveUri,
                             title = cursor.getString(nameCol) ?: "Unknown Video",
                             folderName = folder,
                             relativePath = relPath.ifBlank { folder },
@@ -589,7 +617,8 @@ object MediaRepository {
                             sizeBytes = cursor.getLong(sizeCol).coerceAtLeast(0L),
                             dateAddedSec = cursor.getLong(dateCol),
                             width = if (widthCol >= 0) cursor.getInt(widthCol) else 0,
-                            height = if (heightCol >= 0) cursor.getInt(heightCol) else 0
+                            height = if (heightCol >= 0) cursor.getInt(heightCol) else 0,
+                            filePath = rawPath
                         )
                     )
                 }
@@ -992,5 +1021,115 @@ object MediaRepository {
             }
         }
         return result
+    }
+
+    /**
+     * Resolves an alternate readable URI when ExoPlayer hits an I/O error:
+     * - content:// -> file:// (via filePath or MediaStore DATA)
+     * - file:// -> content:// (via MediaStore query by DATA or DISPLAY_NAME)
+     */
+    fun resolveAlternateVideoUri(
+        context: Context,
+        failedUri: Uri,
+        knownFilePath: String? = null
+    ): Uri? {
+        if (failedUri.scheme == "content") {
+            val candidateFile = knownFilePath?.takeIf { it.isNotBlank() }?.let { File(it) }
+                ?: resolvePhysicalFile(context, failedUri)
+            if (candidateFile != null && candidateFile.exists() && candidateFile.canRead()) {
+                return Uri.fromFile(candidateFile)
+            }
+            return null
+        }
+
+        if (failedUri.scheme == "file") {
+            val path = knownFilePath?.takeIf { it.isNotBlank() } ?: failedUri.path ?: return null
+            // Look up the MediaStore content:// URI by exact path
+            runCatching {
+                @Suppress("DEPRECATION")
+                context.contentResolver.query(
+                    MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
+                    arrayOf(MediaStore.Video.Media._ID),
+                    "${MediaStore.Video.Media.DATA} = ?",
+                    arrayOf(path),
+                    null
+                )?.use { cursor ->
+                    if (cursor.moveToFirst()) {
+                        val id = cursor.getLong(0)
+                        return ContentUris.withAppendedId(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, id)
+                    }
+                }
+            }
+            // Fallback lookup by DISPLAY_NAME if path alias differed (/sdcard vs /storage/emulated/0)
+            val fileName = File(path).name
+            if (fileName.isNotBlank()) {
+                runCatching {
+                    context.contentResolver.query(
+                        MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
+                        arrayOf(MediaStore.Video.Media._ID),
+                        "${MediaStore.Video.Media.DISPLAY_NAME} = ?",
+                        arrayOf(fileName),
+                        null
+                    )?.use { cursor ->
+                        if (cursor.moveToFirst()) {
+                            val id = cursor.getLong(0)
+                            return ContentUris.withAppendedId(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, id)
+                        }
+                    }
+                }
+            }
+        }
+        return null
+    }
+
+    /**
+     * Produces a clear, user-readable explanation for I/O playback failures.
+     */
+    fun diagnosePlaybackIoError(
+        context: Context,
+        uri: Uri,
+        knownFilePath: String?,
+        errorCause: Throwable?
+    ): String {
+        val rootCause = generateSequence(errorCause) { it.cause }.lastOrNull()
+        val causeName = rootCause?.javaClass?.simpleName.orEmpty()
+        val causeMsg = rootCause?.message.orEmpty()
+
+        val diskFile = knownFilePath?.takeIf { it.isNotBlank() }?.let { File(it) }
+            ?: resolvePhysicalFile(context, uri)
+
+        return when {
+            causeName.contains("Security", ignoreCase = true) ||
+                causeMsg.contains("EACCES", ignoreCase = true) ||
+                causeMsg.contains("Permission", ignoreCase = true) -> {
+                if (!hasAllFilesPermission()) {
+                    "Permission denied — enable All files access in Settings"
+                } else {
+                    "Cannot access file — check storage permissions"
+                }
+            }
+            diskFile != null && !diskFile.exists() -> {
+                "Video file not found (moved or deleted) — pull down to refresh"
+            }
+            diskFile != null && diskFile.exists() && !diskFile.canRead() -> {
+                if (!hasAllFilesPermission()) {
+                    "Storage access blocked — enable All files access in Settings"
+                } else {
+                    "File is unreadable or locked by another app"
+                }
+            }
+            diskFile != null && diskFile.length() == 0L -> {
+                "Video file is empty (0 bytes) or still downloading"
+            }
+            !hasAllFilesPermission() -> {
+                "Cannot open video — enable All files access in Settings → General"
+            }
+            causeMsg.isNotBlank() -> {
+                "Cannot read video: ${causeMsg.take(80)}"
+            }
+            else -> {
+                "Cannot read video — file may be incomplete or corrupted"
+            }
+        }
     }
 }

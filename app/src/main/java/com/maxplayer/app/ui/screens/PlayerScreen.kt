@@ -161,6 +161,8 @@ fun PlayerScreen(
     val currentEntry = mutableQueue.getOrElse(currentIndex) { mutableQueue.first() }
     val mediaUri = currentEntry.uri
     val title = currentEntry.title
+    var resolvedUri by remember(mediaUri) { mutableStateOf(mediaUri) }
+    var triedAlternateUri by remember(mediaUri) { mutableStateOf(false) }
 
     var decoderMode by remember { mutableStateOf(settings.defaultDecoder) }
     var audioDelayMs by remember { mutableLongStateOf(0L) }
@@ -322,7 +324,7 @@ fun PlayerScreen(
     }
 
     // Build ExoPlayer with NextLib FFmpeg/libass OR SyncRenderersFactory when audio delay is active
-    val exoPlayer = remember(mediaUri, decoderMode, useSyncEngine, externalSubtitleUri) {
+    val exoPlayer = remember(resolvedUri, decoderMode, useSyncEngine, externalSubtitleUri) {
         val renderersFactory = if (useSyncEngine) {
             SyncRenderersFactory(context, audioOffsetUs).apply {
                 setEnableDecoderFallback(true)
@@ -349,7 +351,7 @@ fun PlayerScreen(
             }
         }
 
-        val mediaItemBuilder = MediaItem.Builder().setUri(mediaUri)
+        val mediaItemBuilder = MediaItem.Builder().setUri(resolvedUri)
         externalSubtitleUri?.let { subUri ->
             val pathLower = subUri.toString().lowercase()
             val mime = when {
@@ -437,12 +439,34 @@ fun PlayerScreen(
             }
 
             override fun onPlayerError(error: PlaybackException) {
-                if (decoderMode != DecoderMode.SW) {
+                val isIoError = error.errorCode in 2000..2008
+                if (isIoError) {
+                    if (!triedAlternateUri) {
+                        triedAlternateUri = true
+                        val altUri = MediaRepository.resolveAlternateVideoUri(context, resolvedUri, currentEntry.filePath)
+                        if (altUri != null && altUri != resolvedUri) {
+                            seekOnRebuildMs = exoPlayer.currentPosition.coerceAtLeast(0L)
+                            resolvedUri = altUri
+                            return
+                        }
+                    }
+                    statusBanner = MediaRepository.diagnosePlaybackIoError(
+                        context = context,
+                        uri = resolvedUri,
+                        knownFilePath = currentEntry.filePath,
+                        errorCause = error.cause
+                    )
+                } else if (decoderMode != DecoderMode.SW) {
                     seekOnRebuildMs = exoPlayer.currentPosition.coerceAtLeast(0L)
                     statusBanner = "Hardware decoder failed — switched to SW (FFmpeg)"
                     decoderMode = DecoderMode.SW
                 } else {
-                    statusBanner = "Playback error: ${error.errorCodeName}"
+                    val detail = error.cause?.localizedMessage?.take(60)
+                    statusBanner = if (!detail.isNullOrBlank()) {
+                        "Playback error: ${error.errorCodeName} ($detail)"
+                    } else {
+                        "Playback error: ${error.errorCodeName}"
+                    }
                 }
             }
         }
@@ -502,8 +526,15 @@ fun PlayerScreen(
     }
 
     LaunchedEffect(statusBanner) {
-        if (statusBanner != null) {
-            delay(2800)
+        val msg = statusBanner
+        if (msg != null) {
+            val isErrorMsg = msg.startsWith("Playback error") ||
+                msg.startsWith("Cannot ") ||
+                msg.startsWith("Permission ") ||
+                msg.startsWith("Storage ") ||
+                msg.startsWith("Video file ") ||
+                msg.startsWith("File is ")
+            delay(if (isErrorMsg) 5500L else 2800L)
             statusBanner = null
         }
     }

@@ -6,6 +6,7 @@ data class PlayerQueueItem(
     val uri: Uri,
     val title: String,
     val durationMs: Long = 0L,
+    val filePath: String? = null,
     val queueId: String = java.util.UUID.randomUUID().toString()
 )
 
@@ -19,7 +20,8 @@ data class VideoItem(
     val sizeBytes: Long,
     val dateAddedSec: Long,
     val width: Int = 0,
-    val height: Int = 0
+    val height: Int = 0,
+    val filePath: String? = null
 )
 
 data class AudioItem(

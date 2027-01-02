@@ -426,7 +426,7 @@ private fun QueueItemThumbnail(
             bitmap = cached
         } else {
             val loaded = withContext(SharedThumbnailDispatcher) {
-                loadVideoThumbnailFrame(context, item.uri, item.durationMs)
+                loadVideoThumbnailFrame(context, item.uri, item.durationMs, item.filePath)
             }
             if (loaded != null) {
                 SharedThumbnailCache.put(key, loaded)

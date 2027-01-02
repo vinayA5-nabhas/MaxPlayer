@@ -813,7 +813,7 @@ class MainActivity : ComponentActivity() {
                                 musicController?.pause()
                                 prefsManager.markVideoPlayed(video.uri.toString())
                                 playedUris = prefsManager.getPlayedUris()
-                                val queueItems = list.map { PlayerQueueItem(it.uri, it.title, it.durationMs) }
+                                val queueItems = list.map { PlayerQueueItem(it.uri, it.title, it.durationMs, it.filePath) }
                                 val idx = list.indexOfFirst { it.uri == video.uri }.coerceAtLeast(0)
                                 activeQueue = Pair(queueItems, idx)
                             },
