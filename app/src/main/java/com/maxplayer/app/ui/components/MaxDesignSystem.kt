@@ -40,12 +40,33 @@ fun MaxDialog(
     subtitle: String? = null,
     icon: ImageVector? = null,
     iconTint: Color = MaterialTheme.colorScheme.onSurface,
-    maxWidth: Dp = 440.dp,
+    maxWidth: Dp = 420.dp,
     footer: (@Composable RowScope.() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit
 ) {
-    val screenHeightDp = LocalConfiguration.current.screenHeightDp
-    val maxDialogHeight = (screenHeightDp * 0.86f).coerceAtLeast(320f).dp
+    val config = LocalConfiguration.current
+    val screenWidthDp = config.screenWidthDp
+    val screenHeightDp = config.screenHeightDp
+    val isLandscape = screenWidthDp > screenHeightDp
+
+    val landscapeCap = minOf(maxWidth, 360.dp)
+    val targetWidth = if (isLandscape) {
+        minOf((screenWidthDp * 0.50f).dp, landscapeCap).coerceAtLeast(272.dp)
+    } else {
+        minOf((screenWidthDp * 0.88f).dp, maxWidth).coerceAtLeast(260.dp)
+    }
+    val maxDialogHeight = if (isLandscape) {
+        (screenHeightDp * 0.80f).coerceAtLeast(220f).dp
+    } else {
+        (screenHeightDp * 0.84f).coerceAtLeast(300f).dp
+    }
+
+    val hPad = if (isLandscape) 16.dp else 20.dp
+    val topPad = if (isLandscape) 14.dp else 18.dp
+    val headerBottomPad = if (isLandscape) 8.dp else 12.dp
+    val iconBoxSize = if (isLandscape) 32.dp else 36.dp
+    val iconSize = if (isLandscape) 17.dp else 19.dp
+    val titleFontSize = if (isLandscape) 16.sp else 18.sp
     val cs = MaterialTheme.colorScheme
 
     Dialog(
@@ -53,14 +74,13 @@ fun MaxDialog(
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
         Surface(
-            shape = RoundedCornerShape(24.dp),
+            shape = RoundedCornerShape(22.dp),
             color = cs.surfaceContainerHigh,
             border = BorderStroke(1.dp, cs.outlineVariant),
             shadowElevation = 16.dp,
             modifier = Modifier
-                .fillMaxWidth(0.92f)
-                .widthIn(max = maxWidth)
-                .padding(vertical = 16.dp)
+                .width(targetWidth)
+                .padding(vertical = if (isLandscape) 10.dp else 16.dp)
                 .heightIn(max = maxDialogHeight)
         ) {
             Column(modifier = Modifier.fillMaxWidth()) {
@@ -68,15 +88,15 @@ fun MaxDialog(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(start = 20.dp, end = 20.dp, top = 20.dp, bottom = 12.dp),
+                        .padding(start = hPad, end = hPad, top = topPad, bottom = headerBottomPad),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     if (icon != null) {
                         Box(
                             modifier = Modifier
-                                .size(38.dp)
-                                .clip(RoundedCornerShape(11.dp))
+                                .size(iconBoxSize)
+                                .clip(RoundedCornerShape(10.dp))
                                 .background(cs.surfaceVariant),
                             contentAlignment = Alignment.Center
                         ) {
@@ -84,7 +104,7 @@ fun MaxDialog(
                                 imageVector = icon,
                                 contentDescription = null,
                                 tint = iconTint,
-                                modifier = Modifier.size(20.dp)
+                                modifier = Modifier.size(iconSize)
                             )
                         }
                     }
@@ -92,7 +112,7 @@ fun MaxDialog(
                         Text(
                             text = title,
                             color = cs.onSurface,
-                            fontSize = 18.sp,
+                            fontSize = titleFontSize,
                             fontWeight = FontWeight.SemiBold,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis
@@ -102,8 +122,10 @@ fun MaxDialog(
                             Text(
                                 text = subtitle,
                                 color = cs.onSurfaceVariant,
-                                fontSize = 12.sp,
-                                lineHeight = 16.sp
+                                fontSize = if (isLandscape) 11.sp else 12.sp,
+                                lineHeight = 15.sp,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
@@ -114,13 +136,13 @@ fun MaxDialog(
                     modifier = Modifier
                         .fillMaxWidth()
                         .weight(1f, fill = false)
-                        .padding(horizontal = 20.dp),
+                        .padding(horizontal = hPad),
                     content = content
                 )
 
                 // Footer Actions
                 if (footer != null) {
-                    Spacer(Modifier.height(14.dp))
+                    Spacer(Modifier.height(if (isLandscape) 10.dp else 14.dp))
                     HorizontalDivider(
                         thickness = 0.7.dp,
                         color = cs.outlineVariant.copy(alpha = 0.7f)
@@ -128,13 +150,16 @@ fun MaxDialog(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                            .padding(
+                                horizontal = if (isLandscape) 12.dp else 16.dp,
+                                vertical = if (isLandscape) 8.dp else 11.dp
+                            ),
                         horizontalArrangement = Arrangement.End,
                         verticalAlignment = Alignment.CenterVertically,
                         content = footer
                     )
                 } else {
-                    Spacer(Modifier.height(18.dp))
+                    Spacer(Modifier.height(if (isLandscape) 12.dp else 16.dp))
                 }
             }
         }
@@ -155,8 +180,8 @@ fun MaxDialogPrimaryButton(
     Button(
         onClick = onClick,
         enabled = enabled,
-        shape = RoundedCornerShape(20.dp),
-        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 10.dp),
+        shape = RoundedCornerShape(18.dp),
+        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 8.dp),
         colors = ButtonDefaults.buttonColors(
             containerColor = container,
             contentColor = content,
@@ -180,8 +205,8 @@ fun MaxDialogSecondaryButton(
 ) {
     TextButton(
         onClick = onClick,
-        shape = RoundedCornerShape(20.dp),
-        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)
+        shape = RoundedCornerShape(18.dp),
+        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
     ) {
         Text(
             text = text,
@@ -471,15 +496,15 @@ fun MaxSelectableRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 3.dp)
-            .clip(RoundedCornerShape(13.dp))
+            .padding(vertical = 2.dp)
+            .clip(RoundedCornerShape(12.dp))
             .background(if (selected) MaxGreen.copy(alpha = 0.14f) else Color.Transparent)
             .then(
-                if (selected) Modifier.border(1.dp, MaxGreen.copy(alpha = 0.50f), RoundedCornerShape(13.dp))
+                if (selected) Modifier.border(1.dp, MaxGreen.copy(alpha = 0.50f), RoundedCornerShape(12.dp))
                 else Modifier
             )
             .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 11.dp),
+            .padding(horizontal = 11.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         if (leadingIcon != null) {
@@ -487,34 +512,38 @@ fun MaxSelectableRow(
                 imageVector = leadingIcon,
                 contentDescription = null,
                 tint = if (selected) MaxGreen else cs.onSurfaceVariant,
-                modifier = Modifier.size(19.dp)
+                modifier = Modifier.size(18.dp)
             )
-            Spacer(Modifier.width(12.dp))
+            Spacer(Modifier.width(10.dp))
         }
 
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = label,
                 color = if (selected) MaxGreen else cs.onSurface,
-                fontSize = 14.sp,
+                fontSize = 13.sp,
+                lineHeight = 17.sp,
                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                maxLines = 1,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
             if (!subtitle.isNullOrBlank()) {
                 Text(
                     text = subtitle,
                     color = cs.onSurfaceVariant,
-                    fontSize = 12.sp,
+                    fontSize = 11.sp,
+                    lineHeight = 14.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
             }
         }
 
+        Spacer(Modifier.width(10.dp))
+
         Box(
             modifier = Modifier
-                .size(20.dp)
+                .size(19.dp)
                 .clip(CircleShape)
                 .background(if (selected) MaxGreen else Color.Transparent)
                 .then(
@@ -528,7 +557,7 @@ fun MaxSelectableRow(
                     imageVector = Icons.Default.Check,
                     contentDescription = "Selected",
                     tint = Color.Black,
-                    modifier = Modifier.size(13.dp)
+                    modifier = Modifier.size(12.dp)
                 )
             }
         }

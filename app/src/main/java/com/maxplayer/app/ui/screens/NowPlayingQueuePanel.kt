@@ -366,10 +366,18 @@ fun NowPlayingQueuePanel(
                 modifier = Modifier
                     .align(Alignment.CenterEnd)
                     .fillMaxHeight()
-                    .fillMaxWidth(0.48f)
-                    .widthIn(min = 320.dp, max = 460.dp)
+                    .widthIn(min = 300.dp, max = 420.dp)
+                    .fillMaxWidth(0.46f)
                     .pointerInput(Unit) {
-                        awaitEachGesture { awaitFirstDown(requireUnconsumed = false) }
+                        awaitEachGesture {
+                            val down = awaitFirstDown(requireUnconsumed = false)
+                            down.consume()
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                event.changes.forEach { it.consume() }
+                                if (event.changes.none { it.pressed }) break
+                            }
+                        }
                     }
             ) {
                 Column(
@@ -397,7 +405,15 @@ fun NowPlayingQueuePanel(
                     .fillMaxWidth()
                     .fillMaxHeight(0.65f)
                     .pointerInput(Unit) {
-                        awaitEachGesture { awaitFirstDown(requireUnconsumed = false) }
+                        awaitEachGesture {
+                            val down = awaitFirstDown(requireUnconsumed = false)
+                            down.consume()
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                event.changes.forEach { it.consume() }
+                                if (event.changes.none { it.pressed }) break
+                            }
+                        }
                     }
             ) {
                 Column(

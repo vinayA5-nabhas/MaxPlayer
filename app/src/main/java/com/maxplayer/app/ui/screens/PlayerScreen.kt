@@ -41,6 +41,8 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -763,6 +765,12 @@ fun PlayerScreen(
         OrientationMode.AUTO -> Icons.Default.ScreenRotation
     }
 
+    fun orientationShortLabel(mode: OrientationMode): String = when (mode) {
+        OrientationMode.LANDSCAPE -> "Landscape"
+        OrientationMode.PORTRAIT -> "Portrait"
+        OrientationMode.AUTO -> "Auto"
+    }
+
     fun formatSpeedLabel(spd: Float): String {
         return if (spd == spd.toInt().toFloat()) "${spd.toInt()}X" else "${spd}X"
     }
@@ -770,6 +778,7 @@ fun PlayerScreen(
     // Always reference the latest player & state inside pointerInput (even after episode/decoder changes)
     val latestPlayer by rememberUpdatedState(exoPlayer)
     val latestLocked by rememberUpdatedState(isLocked)
+    val latestOverlayOpen by rememberUpdatedState(showEqualizerDialog || showQueueDialog || playbackFailure != null)
     val latestPlaybackSpeed by rememberUpdatedState(playbackSpeed)
     val latestOnUpdateSettings by rememberUpdatedState(onUpdateSettings)
 
@@ -819,6 +828,11 @@ fun PlayerScreen(
                     val down = awaitFirstDown(requireUnconsumed = true)
                     val downPos = down.position
 
+                    // Completely disable video swipe/tap/2x gestures while Equalizer, Queue, or Error overlay is open
+                    if (latestOverlayOpen) {
+                        return@awaitEachGesture
+                    }
+
                     // Ignore gestures starting right on top/bottom system edge bars
                     if (downPos.y < edgeGuardPx || downPos.y > size.height - edgeGuardPx) {
                         return@awaitEachGesture
@@ -837,7 +851,7 @@ fun PlayerScreen(
                     // YouTube-style Long-Press 2x Speed timer (350ms hold)
                     val longPressJob = gestureScope.launch {
                         delay(350L)
-                        if (!latestLocked && dragMode == 0 && latestPlayer.playWhenReady) {
+                        if (!latestLocked && !latestOverlayOpen && dragMode == 0 && latestPlayer.playWhenReady) {
                             boostActive = true
                             wasControlsVisibleBeforeBoost = controlsVisible
                             controlsVisible = false
@@ -852,6 +866,10 @@ fun PlayerScreen(
                     try {
                         while (true) {
                             val event = awaitPointerEvent()
+                            if (latestOverlayOpen) {
+                                dragMode = -1
+                                break
+                            }
                             val change = event.changes.firstOrNull { it.id == down.id } ?: break
                             if (!change.pressed) {
                                 break
@@ -965,7 +983,7 @@ fun PlayerScreen(
                             if (latestSettings.rememberBrightness) {
                                 latestOnUpdateSettings(latestSettings.copy(savedBrightness = brightness))
                             }
-                        } else if (dragMode == 0) {
+                        } else if (dragMode == 0 && !latestOverlayOpen) {
                             // Quick Single-Tap or Double-Tap
                             // Locked: double-tap anywhere toggles Play/Pause; single-tap shows/hides lock button.
                             // Unlocked: double-tap left/right half rewinds/fast-forwards (when doubleTapSeek is on);
@@ -1064,7 +1082,7 @@ fun PlayerScreen(
         val subtitleBottomPadding by animateDpAsState(
             targetValue = when {
                 isInPipMode -> 4.dp
-                controlsVisible && !isLocked -> 148.dp
+                controlsVisible && !isLocked -> 166.dp
                 else -> 16.dp
             },
             label = "subtitleBottomPadding"
@@ -1290,7 +1308,7 @@ fun PlayerScreen(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .safeDrawingPadding()
-                        .padding(bottom = if (controlsVisible) 156.dp else 32.dp)
+                        .padding(bottom = if (controlsVisible) 174.dp else 32.dp)
                 ) {
                     Row(
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
@@ -1691,37 +1709,41 @@ fun PlayerScreen(
 
                         Spacer(Modifier.height(6.dp))
 
-                        // Uniform Circular Quick Tools Row aligned cleanly with the optical left rail
+                        // Uniform Labeled Quick Tools Row aligned cleanly with the optical left rail
+                        val toolSlotWidth = if (isCompactPhone) 58.dp else 62.dp
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(horizontal = opticalEdgeInset),
-                            horizontalArrangement = Arrangement.spacedBy(if (isCompactPhone) 8.dp else 10.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                            horizontalArrangement = Arrangement.spacedBy(if (isCompactPhone) 2.dp else 6.dp),
+                            verticalAlignment = Alignment.Top
                         ) {
-                            CircleToolButton(
+                            LabeledCircleTool(
                                 icon = orientationIcon(orientationMode),
-                                contentDescription = orientationMode.label,
+                                label = orientationShortLabel(orientationMode),
                                 size = quickButtonSize,
+                                slotWidth = toolSlotWidth,
                                 active = false,
                                 highlighted = orientationMode != OrientationMode.AUTO,
                                 onClick = { cycleOrientation() },
                                 onLongClick = { showOrientationDialog = true }
                             )
-                            CircleToolButton(
+                            LabeledCircleTool(
                                 icon = if (isMuted) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
-                                contentDescription = "Mute",
+                                label = "Mute",
                                 size = quickButtonSize,
+                                slotWidth = toolSlotWidth,
                                 active = isMuted,
                                 onClick = {
                                     isMuted = !isMuted
                                     exoPlayer.volume = if (isMuted) 0f else 1f
                                 }
                             )
-                            CirclePainterToolButton(
+                            LabeledPainterCircleTool(
                                 painter = painterResource(id = R.drawable.ic_volume_boost),
-                                contentDescription = "Volume Boost",
+                                label = "Vol Boost",
                                 size = quickButtonSize,
+                                slotWidth = toolSlotWidth,
                                 active = settings.volumeBoostEnabled,
                                 onClick = {
                                     val nextEnabled = !settings.volumeBoostEnabled
@@ -1729,10 +1751,11 @@ fun PlayerScreen(
                                     statusBanner = if (nextEnabled) "Volume Boost On" else "Volume Boost Off"
                                 }
                             )
-                            CircleToolButton(
+                            LabeledCircleTool(
                                 icon = Icons.Default.Headphones,
-                                contentDescription = "Background Play",
+                                label = "BG Play",
                                 size = quickButtonSize,
+                                slotWidth = toolSlotWidth,
                                 active = isBackgroundPlay,
                                 onClick = {
                                     isBackgroundPlay = !isBackgroundPlay
@@ -1743,21 +1766,36 @@ fun PlayerScreen(
                                     statusBanner = if (isBackgroundPlay) "Background audio enabled" else "Background audio disabled"
                                 }
                             )
-                            // Speed Circular Badge (same uniform diameter as every other tool)
-                            Box(
-                                modifier = Modifier
-                                    .size(quickButtonSize)
-                                    .clip(CircleShape)
-                                    .background(if (playbackSpeed != 1.0f) MaxGreen else Color.White.copy(alpha = 0.16f))
-                                    .clickable(onClick = { cycleSpeed() }),
-                                contentAlignment = Alignment.Center
+                            // Speed Circular Badge with matching label underneath
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                modifier = Modifier.width(toolSlotWidth)
                             ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(quickButtonSize)
+                                        .clip(CircleShape)
+                                        .background(if (playbackSpeed != 1.0f) MaxGreen else Color.White.copy(alpha = 0.16f))
+                                        .clickable(onClick = { cycleSpeed() }),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = formatSpeedLabel(playbackSpeed),
+                                        color = Color.White,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1
+                                    )
+                                }
+                                Spacer(Modifier.height(4.dp))
                                 Text(
-                                    text = formatSpeedLabel(playbackSpeed),
-                                    color = Color.White,
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1
+                                    text = "Speed",
+                                    color = if (playbackSpeed != 1.0f) MaxGreen else Color.White.copy(alpha = 0.9f),
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    textAlign = TextAlign.Center
                                 )
                             }
                         }
@@ -1778,46 +1816,52 @@ fun PlayerScreen(
                     ) {
                         val displayPos = if (isScrubbing) scrubPositionMs else positionMs
 
-                        // Bottom-Right Quick Tools Row (Screenshot, Sync, Night Mode, Pop-up, Equalizer) above the seekbar
+                        // Bottom-Right Labeled Quick Tools Row (Screenshot, Sync, Night Mode, Pop-up, Equalizer) above the seekbar
+                        val bottomToolSlotWidth = if (isCompactPhone) 58.dp else 62.dp
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(horizontal = opticalEdgeInset),
-                            horizontalArrangement = Arrangement.spacedBy(if (isCompactPhone) 8.dp else 10.dp, Alignment.End),
-                            verticalAlignment = Alignment.CenterVertically
+                            horizontalArrangement = Arrangement.spacedBy(if (isCompactPhone) 2.dp else 6.dp, Alignment.End),
+                            verticalAlignment = Alignment.Top
                         ) {
-                            CircleToolButton(
+                            LabeledCircleTool(
                                 icon = Icons.Outlined.PhotoCamera,
-                                contentDescription = "Screenshot",
+                                label = "Screenshot",
                                 size = quickButtonSize,
+                                slotWidth = bottomToolSlotWidth,
                                 active = false,
                                 onClick = { takeScreenshot() }
                             )
-                            CircleToolButton(
+                            LabeledCircleTool(
                                 icon = Icons.Default.Sync,
-                                contentDescription = if (audioDelayMs == 0L) "Audio Sync" else "Sync ${audioDelayMs}ms",
+                                label = if (audioDelayMs == 0L) "Sync" else "${audioDelayMs}ms",
                                 size = quickButtonSize,
+                                slotWidth = bottomToolSlotWidth,
                                 active = audioDelayMs != 0L,
                                 onClick = { showAudioSyncDialog = true }
                             )
-                            CircleToolButton(
+                            LabeledCircleTool(
                                 icon = Icons.Default.DarkMode,
-                                contentDescription = "Night Mode",
+                                label = "Night Mode",
                                 size = quickButtonSize,
+                                slotWidth = bottomToolSlotWidth,
                                 active = isNightMode,
                                 onClick = { isNightMode = !isNightMode }
                             )
-                            CircleToolButton(
+                            LabeledCircleTool(
                                 icon = Icons.Default.PictureInPictureAlt,
-                                contentDescription = "Pop-up",
+                                label = "Pop-up",
                                 size = quickButtonSize,
+                                slotWidth = bottomToolSlotWidth,
                                 active = false,
                                 onClick = { enterPip() }
                             )
-                            CircleToolButton(
+                            LabeledCircleTool(
                                 icon = Icons.Default.Equalizer,
-                                contentDescription = "Equalizer",
+                                label = "Equalizer",
                                 size = quickButtonSize,
+                                slotWidth = bottomToolSlotWidth,
                                 active = settings.eqEnabled,
                                 onClick = {
                                     controlsVisible = false
@@ -2130,6 +2174,7 @@ fun PlayerScreen(
     if (showResumePrompt) {
         MaxDialog(
             title = "Resume Playback",
+            maxWidth = 340.dp,
             subtitle = "Continue from ${MediaRepository.formatDuration(pendingResumeMs)}?",
             icon = Icons.Default.PlayCircleOutline,
             iconTint = MaxGreen,
@@ -2187,6 +2232,7 @@ fun PlayerScreen(
     if (showOrientationDialog) {
         MaxDialog(
             title = "Screen Orientation",
+            maxWidth = 340.dp,
             icon = Icons.Default.ScreenRotation,
             onDismissRequest = { showOrientationDialog = false },
             footer = {
@@ -2218,6 +2264,7 @@ fun PlayerScreen(
         )
         MaxDialog(
             title = "Aspect Ratio",
+            maxWidth = 340.dp,
             icon = Icons.Default.AspectRatio,
             onDismissRequest = { showAspectDialog = false },
             footer = {
@@ -2242,6 +2289,7 @@ fun PlayerScreen(
     if (showSleepDialog) {
         MaxDialog(
             title = "Sleep Timer",
+            maxWidth = 340.dp,
             subtitle = "Automatically pause playback after a set time",
             icon = Icons.Default.Bedtime,
             onDismissRequest = { showSleepDialog = false },
@@ -2270,17 +2318,20 @@ fun PlayerScreen(
         val af = exoPlayer.audioFormat
         MaxDialog(
             title = "Media Info",
+            maxWidth = 340.dp,
             icon = Icons.Default.Info,
             onDismissRequest = { showMediaInfoDialog = false },
             footer = {
                 MaxDialogPrimaryButton("Done") { showMediaInfoDialog = false }
             }
         ) {
-            MaxInfoRow("Title", title)
-            MaxInfoRow("Decoder", decoderMode.label)
-            MaxInfoRow("Video", "${vf?.sampleMimeType ?: "Unknown"} (${vf?.width ?: 0} × ${vf?.height ?: 0})")
-            MaxInfoRow("Audio", "${af?.sampleMimeType ?: "Unknown"} (${af?.channelCount ?: 0}ch, ${af?.sampleRate ?: 0} Hz)")
-            MaxInfoRow("A/V Sync Offset", "${if (audioDelayMs >= 0) "+" else ""}$audioDelayMs ms")
+            Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                MaxInfoRow("Title", title)
+                MaxInfoRow("Decoder", decoderMode.label)
+                MaxInfoRow("Video", "${vf?.sampleMimeType ?: "Unknown"} (${vf?.width ?: 0} × ${vf?.height ?: 0})")
+                MaxInfoRow("Audio", "${af?.sampleMimeType ?: "Unknown"} (${af?.channelCount ?: 0}ch, ${af?.sampleRate ?: 0} Hz)")
+                MaxInfoRow("A/V Sync Offset", "${if (audioDelayMs >= 0) "+" else ""}$audioDelayMs ms")
+            }
         }
     }
 
@@ -2288,6 +2339,7 @@ fun PlayerScreen(
     if (showAudioSyncDialog) {
         MaxDialog(
             title = "Audio / Video Sync",
+            maxWidth = 340.dp,
             subtitle = "Adjust positive (+ms) if audio is early, negative (-ms) if late",
             icon = Icons.Default.Sync,
             iconTint = MaxGreen,
@@ -2341,6 +2393,7 @@ fun PlayerScreen(
 
         MaxDialog(
             title = if (isSub) "Subtitles" else "Audio Tracks",
+            maxWidth = 340.dp,
             icon = if (isSub) Icons.Outlined.Subtitles else Icons.Default.Audiotrack,
             onDismissRequest = { activeTrackDialog = null },
             footer = {
@@ -2354,7 +2407,7 @@ fun PlayerScreen(
                 MaxDialogPrimaryButton("Close") { activeTrackDialog = null }
             }
         ) {
-            LazyColumn(modifier = Modifier.heightIn(max = 280.dp)) {
+            LazyColumn(modifier = Modifier.heightIn(max = 220.dp)) {
                 if (isSub) {
                     item {
                         MaxSelectableRow(
@@ -2515,6 +2568,76 @@ private fun CircleToolButton(
             contentDescription = contentDescription,
             tint = iconTint,
             modifier = Modifier.size(20.dp)
+        )
+    }
+}
+
+@Composable
+private fun LabeledCircleTool(
+    icon: ImageVector,
+    label: String,
+    size: Dp,
+    slotWidth: Dp,
+    active: Boolean,
+    highlighted: Boolean = false,
+    onClick: () -> Unit,
+    onLongClick: (() -> Unit)? = null
+) {
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = Modifier.width(slotWidth)
+    ) {
+        CircleToolButton(
+            icon = icon,
+            contentDescription = label,
+            size = size,
+            active = active,
+            highlighted = highlighted,
+            onClick = onClick,
+            onLongClick = onLongClick
+        )
+        Spacer(Modifier.height(4.dp))
+        Text(
+            text = label,
+            color = if (active || highlighted) MaxGreen else Color.White.copy(alpha = 0.9f),
+            fontSize = 10.sp,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center
+        )
+    }
+}
+
+@Composable
+private fun LabeledPainterCircleTool(
+    painter: Painter,
+    label: String,
+    size: Dp,
+    slotWidth: Dp,
+    active: Boolean,
+    onClick: () -> Unit
+) {
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = Modifier.width(slotWidth)
+    ) {
+        CirclePainterToolButton(
+            painter = painter,
+            contentDescription = label,
+            size = size,
+            active = active,
+            onClick = onClick
+        )
+        Spacer(Modifier.height(4.dp))
+        Text(
+            text = label,
+            color = if (active) MaxGreen else Color.White.copy(alpha = 0.9f),
+            fontSize = 10.sp,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center
         )
     }
 }

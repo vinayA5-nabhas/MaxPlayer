@@ -49,6 +49,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.TextStyle
@@ -1627,19 +1628,29 @@ fun HomeScreen(
                 onDismissRequest = { showAudioPlayerSheet = false },
                 properties = DialogProperties(usePlatformDefaultWidth = false)
             ) {
+                val cfg = LocalConfiguration.current
+                val npLandscape = cfg.screenWidthDp > cfg.screenHeightDp
+                val npWidth = if (npLandscape) {
+                    minOf((cfg.screenWidthDp * 0.52f).dp, 380.dp).coerceAtLeast(280.dp)
+                } else {
+                    minOf((cfg.screenWidthDp * 0.90f).dp, 400.dp).coerceAtLeast(260.dp)
+                }
+                val npMaxH = (cfg.screenHeightDp * 0.88f).coerceAtLeast(260f).dp
+
                 Surface(
-                    shape = RoundedCornerShape(26.dp),
+                    shape = RoundedCornerShape(24.dp),
                     color = cs.surfaceContainerHigh,
                     border = BorderStroke(1.dp, cs.outlineVariant),
                     shadowElevation = 16.dp,
                     modifier = Modifier
-                        .fillMaxWidth(0.92f)
-                        .widthIn(max = 440.dp)
+                        .width(npWidth)
+                        .heightIn(max = npMaxH)
                 ) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 22.dp, vertical = 20.dp),
+                            .verticalScroll(rememberScrollState())
+                            .padding(horizontal = 20.dp, vertical = 16.dp),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         Row(

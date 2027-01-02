@@ -355,14 +355,20 @@ fun EqualizerPanel(
                 modifier = Modifier
                     .align(Alignment.CenterEnd)
                     .fillMaxHeight()
-                    .fillMaxWidth(0.50f)
-                    .widthIn(min = 320.dp, max = 460.dp)
+                    .widthIn(min = 300.dp, max = 420.dp)
+                    .fillMaxWidth(0.46f)
                     .background(panelBg)
                     .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.End + WindowInsetsSides.Bottom))
                     .pointerInput(Unit) {
-                        // Absorb taps inside panel so video overlay underneath doesn't fire
+                        // Consume all residual touch/drag events after child scrollables & sliders finish
                         awaitEachGesture {
-                            awaitFirstDown(requireUnconsumed = false)
+                            val down = awaitFirstDown(requireUnconsumed = false)
+                            down.consume()
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                event.changes.forEach { it.consume() }
+                                if (event.changes.none { it.pressed }) break
+                            }
                         }
                     },
                 content = contentColumn
@@ -374,7 +380,19 @@ fun EqualizerPanel(
             modifier = Modifier
                 .fillMaxSize()
                 .background(panelBg)
-                .windowInsetsPadding(WindowInsets.safeDrawing),
+                .windowInsetsPadding(WindowInsets.safeDrawing)
+                .pointerInput(Unit) {
+                    // Consume all residual touch/drag events so portrait player gestures underneath never trigger
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        down.consume()
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            event.changes.forEach { it.consume() }
+                            if (event.changes.none { it.pressed }) break
+                        }
+                    }
+                },
             content = contentColumn
         )
     }
