@@ -311,9 +311,9 @@ class MainActivity : ComponentActivity() {
                 var activeScanJob by remember { mutableStateOf<Job?>(null) }
 
                 var activeQueue by remember {
-                    mutableStateOf<Pair<List<Pair<Uri, String>>, Int>?>(
+                    mutableStateOf<Pair<List<PlayerQueueItem>, Int>?>(
                         if (externalUri != null && !isExternalAudio) {
-                            Pair(listOf(Pair(externalUri, externalUri.lastPathSegment ?: "Video")), 0)
+                            Pair(listOf(PlayerQueueItem(externalUri, externalUri.lastPathSegment ?: "Video", 0L)), 0)
                         } else null
                     )
                 }
@@ -644,7 +644,7 @@ class MainActivity : ComponentActivity() {
                             onOpenNetworkStream = { url ->
                                 showSettings = false
                                 musicController?.pause()
-                                activeQueue = Pair(listOf(Pair(Uri.parse(url), url)), 0)
+                                activeQueue = Pair(listOf(PlayerQueueItem(Uri.parse(url), url, 0L)), 0)
                             },
                             onBack = { showSettings = false }
                         )
@@ -726,9 +726,9 @@ class MainActivity : ComponentActivity() {
                                 musicController?.pause()
                                 prefsManager.markVideoPlayed(video.uri.toString())
                                 playedUris = prefsManager.getPlayedUris()
-                                val queuePairs = list.map { Pair(it.uri, it.title) }
+                                val queueItems = list.map { PlayerQueueItem(it.uri, it.title, it.durationMs) }
                                 val idx = list.indexOfFirst { it.uri == video.uri }.coerceAtLeast(0)
-                                activeQueue = Pair(queuePairs, idx)
+                                activeQueue = Pair(queueItems, idx)
                             },
                             onOpenAudio = { track, queue ->
                                 // Ensure Notifications permission is prompted on Android 13+ so playback notification appears
@@ -749,7 +749,7 @@ class MainActivity : ComponentActivity() {
                             },
                             onOpenNetworkStream = { url ->
                                 musicController?.pause()
-                                activeQueue = Pair(listOf(Pair(Uri.parse(url), url)), 0)
+                                activeQueue = Pair(listOf(PlayerQueueItem(Uri.parse(url), url, 0L)), 0)
                             },
                             openPrivacyRequest = pendingOpenPrivacy,
                             onPrivacyRequestHandled = { pendingOpenPrivacy = false },

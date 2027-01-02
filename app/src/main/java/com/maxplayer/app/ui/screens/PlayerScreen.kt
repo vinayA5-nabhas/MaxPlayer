@@ -56,6 +56,7 @@ import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.LockOpen
+import androidx.compose.material.icons.outlined.PhotoCamera
 import androidx.compose.material.icons.outlined.Subtitles
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -134,7 +135,7 @@ private data class GestureHudState(
 @OptIn(UnstableApi::class)
 @Composable
 fun PlayerScreen(
-    queue: List<Pair<Uri, String>>,
+    queue: List<PlayerQueueItem>,
     initialIndex: Int,
     settings: AppSettings,
     getSavedPosition: (String) -> Long,
@@ -153,10 +154,11 @@ fun PlayerScreen(
     val haptic = LocalHapticFeedback.current
     val audioManager = remember { context.getSystemService(Context.AUDIO_SERVICE) as AudioManager }
 
-    var currentIndex by remember { mutableIntStateOf(initialIndex.coerceIn(0, (queue.size - 1).coerceAtLeast(0))) }
-    val currentEntry = queue.getOrElse(currentIndex) { queue.first() }
-    val mediaUri = currentEntry.first
-    val title = currentEntry.second
+    var mutableQueue by remember(queue) { mutableStateOf(queue) }
+    var currentIndex by remember(queue) { mutableIntStateOf(initialIndex.coerceIn(0, (queue.size - 1).coerceAtLeast(0))) }
+    val currentEntry = mutableQueue.getOrElse(currentIndex) { mutableQueue.first() }
+    val mediaUri = currentEntry.uri
+    val title = currentEntry.title
 
     var decoderMode by remember { mutableStateOf(settings.defaultDecoder) }
     var audioDelayMs by remember { mutableLongStateOf(0L) }
@@ -424,7 +426,7 @@ fun PlayerScreen(
             }
 
             override fun onPlaybackStateChanged(playbackState: Int) {
-                if (playbackState == Player.STATE_ENDED && settings.autoPlayNext && currentIndex < queue.lastIndex) {
+                if (playbackState == Player.STATE_ENDED && settings.autoPlayNext && currentIndex < mutableQueue.lastIndex) {
                     seekOnRebuildMs = 0L
                     currentIndex += 1
                 }
@@ -964,16 +966,17 @@ fun PlayerScreen(
         val isWide = screenWidth >= 560.dp
         val isCompactPhone = screenWidth < 400.dp
         val horizontalMargin = when {
-            screenWidth >= 800.dp -> 28.dp
-            isWide -> 20.dp
-            else -> 12.dp
+            screenWidth >= 800.dp -> 24.dp
+            isWide -> 16.dp
+            else -> 8.dp
         }
         val topActionSize = if (isCompactPhone) 36.dp else 40.dp
+        val opticalEdgeInset = (topActionSize - 22.dp) / 2
         val quickButtonSize = when {
-            screenWidth >= 800.dp -> 48.dp
-            isWide -> 44.dp
-            isCompactPhone -> 40.dp
-            else -> 44.dp
+            screenWidth >= 800.dp -> 44.dp
+            isWide -> 40.dp
+            isCompactPhone -> 38.dp
+            else -> 40.dp
         }
 
         // Isolated Video Surface (internal SubtitleView hidden so aspect ratio zoom/crop never clips subtitles)
@@ -1300,35 +1303,29 @@ fun PlayerScreen(
                     .safeDrawingPadding()
                     .padding(horizontal = horizontalMargin, vertical = 14.dp)
             ) {
-                IconButton(
+                PlayerEdgeIconButton(
+                    icon = Icons.Outlined.Lock,
+                    contentDescription = "Unlock",
+                    size = topActionSize,
+                    iconSize = 22.dp,
                     onClick = {
                         isLocked = false
                         controlsVisible = true
                     },
                     modifier = Modifier.align(Alignment.TopEnd)
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Lock,
-                        contentDescription = "Unlock",
-                        tint = Color.White,
-                        modifier = Modifier.size(24.dp)
-                    )
-                }
+                )
 
-                IconButton(
+                PlayerEdgeIconButton(
+                    icon = Icons.Outlined.Lock,
+                    contentDescription = "Unlock",
+                    size = topActionSize,
+                    iconSize = 22.dp,
                     onClick = {
                         isLocked = false
                         controlsVisible = true
                     },
                     modifier = Modifier.align(Alignment.BottomStart)
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Lock,
-                        contentDescription = "Unlock",
-                        tint = Color.White,
-                        modifier = Modifier.size(24.dp)
-                    )
-                }
+                )
             }
         }
 
@@ -1336,7 +1333,7 @@ fun PlayerScreen(
         if (controlsVisible && !isLocked && !isInPipMode) {
             run {
                 Box(modifier = Modifier.fillMaxSize()) {
-                    // Top Gradient Scrim + Adaptive Header & Quick Tools
+                    // Top Gradient Scrim + Unified Header & Quick Tools
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1349,18 +1346,18 @@ fun PlayerScreen(
                             .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
                             .padding(horizontal = horizontalMargin, vertical = 6.dp)
                     ) {
-                        // Slim Status Bar Strip (Clock left, Battery right — never steals title space)
+                        // Slim Status Bar Strip aligned cleanly to the optical left/right rails
                         if (settings.showStatusBarInPlayback) {
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 4.dp, vertical = 2.dp),
+                                    .padding(horizontal = opticalEdgeInset, vertical = 2.dp),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
                                     text = currentClock,
-                                    color = Color.White.copy(alpha = 0.9f),
+                                    color = Color.White.copy(alpha = 0.88f),
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.Medium
                                 )
@@ -1371,12 +1368,12 @@ fun PlayerScreen(
                                     Icon(
                                         Icons.Default.BatteryStd,
                                         contentDescription = null,
-                                        tint = Color.White.copy(alpha = 0.9f),
+                                        tint = Color.White.copy(alpha = 0.88f),
                                         modifier = Modifier.size(14.dp)
                                     )
                                     Text(
                                         text = "$batteryPct%",
-                                        color = Color.White.copy(alpha = 0.9f),
+                                        color = Color.White.copy(alpha = 0.88f),
                                         fontSize = 12.sp,
                                         fontWeight = FontWeight.Medium
                                     )
@@ -1384,27 +1381,20 @@ fun PlayerScreen(
                             }
                         }
 
-                        // Main Title & Header Action Bar (evenly spaced, Title always visible)
+                        // Main Title & Uniform Header Action Bar
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(46.dp),
+                                .height(44.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(topActionSize)
-                                    .clip(CircleShape)
-                                    .clickable(onClick = onClose),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    Icons.AutoMirrored.Filled.ArrowBack,
-                                    contentDescription = "Back",
-                                    tint = Color.White,
-                                    modifier = Modifier.size(22.dp)
-                                )
-                            }
+                            PlayerEdgeIconButton(
+                                icon = Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = "Back",
+                                size = topActionSize,
+                                iconSize = 22.dp,
+                                onClick = onClose
+                            )
 
                             Spacer(Modifier.width(4.dp))
 
@@ -1420,12 +1410,12 @@ fun PlayerScreen(
 
                             Spacer(Modifier.width(8.dp))
 
-                            // Unified, evenly aligned borderless Top-Right Action Bar
+                            // Unified, optically balanced borderless Top-Right Action Bar
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(if (isCompactPhone) 2.dp else 4.dp)
                             ) {
-                                // Borderless Decoder Toggle (HW+ / HW / SW) matching the height & alignment of icons
+                                // Borderless Decoder Toggle (HW+ / HW / SW)
                                 Box(
                                     modifier = Modifier
                                         .height(topActionSize)
@@ -1452,26 +1442,41 @@ fun PlayerScreen(
                                     )
                                 }
 
-                                TopHeaderIcon(
-                                    icon = Icons.Default.Audiotrack,
-                                    contentDescription = "Audio Track",
-                                    size = topActionSize,
-                                    onClick = { activeTrackDialog = C.TRACK_TYPE_AUDIO }
-                                )
+                                // Optically balanced Audio Track icon (matches Subtitles & Queue visual weight)
+                                Box(
+                                    modifier = Modifier
+                                        .size(topActionSize)
+                                        .clip(CircleShape)
+                                        .clickable { activeTrackDialog = C.TRACK_TYPE_AUDIO },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        painter = painterResource(id = R.drawable.ic_audio_track),
+                                        contentDescription = "Audio Track",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
 
                                 TopHeaderIcon(
                                     icon = Icons.Outlined.Subtitles,
                                     contentDescription = "Subtitles",
                                     size = topActionSize,
+                                    iconSize = 21.dp,
                                     onClick = { activeTrackDialog = C.TRACK_TYPE_TEXT }
                                 )
 
                                 if (isWide) {
                                     TopHeaderIcon(
                                         icon = Icons.AutoMirrored.Filled.PlaylistPlay,
-                                        contentDescription = "Queue",
+                                        contentDescription = "Now playing",
                                         size = topActionSize,
-                                        onClick = { showQueueDialog = true }
+                                        iconSize = 22.dp,
+                                        onClick = {
+                                            controlsVisible = false
+                                            toolsExpanded = false
+                                            showQueueDialog = true
+                                        }
                                     )
                                 }
 
@@ -1480,32 +1485,38 @@ fun PlayerScreen(
                                         icon = Icons.Default.MoreVert,
                                         contentDescription = "More",
                                         size = topActionSize,
+                                        iconSize = 21.dp,
                                         onClick = { showOverflowMenu = true }
                                     )
-                                DropdownMenu(
-                                    expanded = showOverflowMenu,
-                                    onDismissRequest = { showOverflowMenu = false }
-                                ) {
-                                    if (!isWide) {
-                                        DropdownMenuItem(
-                                            text = { Text("Playing queue (${queue.size})") },
-                                            leadingIcon = { Icon(Icons.AutoMirrored.Filled.PlaylistPlay, null) },
-                                            onClick = { showOverflowMenu = false; showQueueDialog = true }
-                                        )
-                                    }
-                                    DropdownMenuItem(
-                                        text = { Text("Load external subtitle (.srt/.ass/.vtt)") },
-                                        leadingIcon = { Icon(Icons.Default.FileOpen, null) },
-                                        onClick = {
-                                            showOverflowMenu = false
-                                            subtitlePicker.launch(arrayOf("*/*"))
+                                    DropdownMenu(
+                                        expanded = showOverflowMenu,
+                                        onDismissRequest = { showOverflowMenu = false }
+                                    ) {
+                                        if (!isWide) {
+                                            DropdownMenuItem(
+                                                text = { Text("Now playing (${mutableQueue.size})") },
+                                                leadingIcon = { Icon(Icons.AutoMirrored.Filled.PlaylistPlay, null) },
+                                                onClick = {
+                                                    showOverflowMenu = false
+                                                    controlsVisible = false
+                                                    toolsExpanded = false
+                                                    showQueueDialog = true
+                                                }
+                                            )
                                         }
-                                    )
-                                    DropdownMenuItem(
-                                        text = { Text("Sleep timer") },
-                                        leadingIcon = { Icon(Icons.Default.Bedtime, null) },
-                                        onClick = { showOverflowMenu = false; showSleepDialog = true }
-                                    )
+                                        DropdownMenuItem(
+                                            text = { Text("Load external subtitle (.srt/.ass/.vtt)") },
+                                            leadingIcon = { Icon(Icons.Default.FileOpen, null) },
+                                            onClick = {
+                                                showOverflowMenu = false
+                                                subtitlePicker.launch(arrayOf("*/*"))
+                                            }
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text("Sleep timer") },
+                                            leadingIcon = { Icon(Icons.Default.Bedtime, null) },
+                                            onClick = { showOverflowMenu = false; showSleepDialog = true }
+                                        )
                                         DropdownMenuItem(
                                             text = { Text("Media info") },
                                             leadingIcon = { Icon(Icons.Default.Info, null) },
@@ -1518,21 +1529,23 @@ fun PlayerScreen(
 
                         Spacer(Modifier.height(6.dp))
 
-                        // Circular Quick Tools Row — Collapsed (matches reference!) or Expanded responsive FlowRow (never clips!)
+                        // Uniform Circular Quick Tools Row aligned cleanly with the optical left rail
                         if (!toolsExpanded) {
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 2.dp),
-                                horizontalArrangement = Arrangement.spacedBy(if (isCompactPhone) 8.dp else 12.dp),
+                                    .padding(horizontal = opticalEdgeInset),
+                                horizontalArrangement = Arrangement.spacedBy(if (isCompactPhone) 8.dp else 10.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
+                                val orientLocked = orientationMode == OrientationMode.LOCKED_LANDSCAPE ||
+                                    orientationMode == OrientationMode.LOCKED_PORTRAIT
                                 CircleToolButton(
                                     icon = orientationIcon(orientationMode),
                                     contentDescription = orientationMode.label,
                                     size = quickButtonSize,
                                     active = false,
-                                    highlighted = orientationMode == OrientationMode.LOCKED_LANDSCAPE || orientationMode == OrientationMode.LOCKED_PORTRAIT,
+                                    highlighted = orientLocked,
                                     onClick = { cycleOrientation() },
                                     onLongClick = { showOrientationDialog = true }
                                 )
@@ -1571,12 +1584,12 @@ fun PlayerScreen(
                                         statusBanner = if (isBackgroundPlay) "Background audio enabled" else "Background audio disabled"
                                     }
                                 )
-                                // Speed Circular Badge (green highlight when != 1.0x)
+                                // Speed Circular Badge (same uniform diameter as every other tool)
                                 Box(
                                     modifier = Modifier
                                         .size(quickButtonSize)
                                         .clip(CircleShape)
-                                        .background(if (playbackSpeed != 1.0f) MaxGreen else Color.White.copy(alpha = 0.14f))
+                                        .background(if (playbackSpeed != 1.0f) MaxGreen else Color.White.copy(alpha = 0.16f))
                                         .clickable(onClick = { cycleSpeed() }),
                                     contentAlignment = Alignment.Center
                                 ) {
@@ -1588,22 +1601,22 @@ fun PlayerScreen(
                                         maxLines = 1
                                     )
                                 }
-                                // Expand Chevron (>)
+                                // Expand Chevron (>) — exact same uniform diameter as every other tool
                                 CircleToolButton(
                                     icon = Icons.AutoMirrored.Filled.KeyboardArrowRight,
                                     contentDescription = "More tools",
-                                    size = quickButtonSize - 6.dp,
+                                    size = quickButtonSize,
                                     active = false,
                                     onClick = { toolsExpanded = true }
                                 )
                             }
                         } else {
-                            // Expanded Grid/FlowRow: cleanly wraps to screen width so zero items get cut off on ANY device
+                            // Expanded Grid/FlowRow aligned cleanly to the same optical rail
                             FlowRow(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(top = 2.dp),
-                                horizontalArrangement = Arrangement.spacedBy(if (isCompactPhone) 8.dp else 12.dp),
+                                    .padding(horizontal = opticalEdgeInset, vertical = 2.dp),
+                                horizontalArrangement = Arrangement.spacedBy(if (isCompactPhone) 8.dp else 10.dp),
                                 verticalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
                                 LabeledCircleTool(
@@ -1684,13 +1697,13 @@ fun PlayerScreen(
                                 )
                                 Column(
                                     horizontalAlignment = Alignment.CenterHorizontally,
-                                    modifier = Modifier.width(60.dp)
+                                    modifier = Modifier.width(62.dp)
                                 ) {
                                     Box(
                                         modifier = Modifier
                                             .size(quickButtonSize)
                                             .clip(CircleShape)
-                                            .background(if (playbackSpeed != 1.0f) MaxGreen else Color.White.copy(alpha = 0.14f))
+                                            .background(if (playbackSpeed != 1.0f) MaxGreen else Color.White.copy(alpha = 0.16f))
                                             .clickable(onClick = { cycleSpeed() }),
                                         contentAlignment = Alignment.Center
                                     ) {
@@ -1721,25 +1734,27 @@ fun PlayerScreen(
                         }
                     }
 
-                    // Floating Screenshot Camera Button on Middle-Right (matches reference screenshot!)
-                    IconButton(
-                        onClick = { takeScreenshot() },
+                    // Floating Screenshot Camera Button aligned strictly to the right optical rail
+                    Box(
                         modifier = Modifier
                             .align(Alignment.CenterEnd)
                             .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.End))
-                            .padding(end = horizontalMargin)
-                            .size(42.dp)
-                            .background(Color.Black.copy(alpha = 0.45f), CircleShape)
+                            .padding(end = horizontalMargin + opticalEdgeInset)
+                            .size(quickButtonSize)
+                            .clip(CircleShape)
+                            .background(Color.Black.copy(alpha = 0.48f))
+                            .clickable(onClick = { takeScreenshot() }),
+                        contentAlignment = Alignment.Center
                     ) {
                         Icon(
-                            Icons.Default.PhotoCamera,
+                            imageVector = Icons.Outlined.PhotoCamera,
                             contentDescription = "Screenshot",
                             tint = Color.White,
-                            modifier = Modifier.size(22.dp)
+                            modifier = Modifier.size(20.dp)
                         )
                     }
 
-                    // Bottom Gradient Scrim + Sleek Seekbar + Resolution-Adaptive Transport Controls
+                    // Bottom Gradient Scrim + Seekbar + Uniformly Aligned Transport Controls
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1754,9 +1769,11 @@ fun PlayerScreen(
                     ) {
                         val displayPos = if (isScrubbing) scrubPositionMs else positionMs
 
-                        // Seekbar Row with crisp thin track + circular thumb
+                        // Seekbar Row aligned strictly to the left/right optical rails
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = opticalEdgeInset),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
@@ -1764,7 +1781,7 @@ fun PlayerScreen(
                                 color = Color.White,
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Medium,
-                                modifier = Modifier.widthIn(min = 42.dp)
+                                modifier = Modifier.widthIn(min = 40.dp)
                             )
 
                             PlayerSeekBar(
@@ -1792,13 +1809,13 @@ fun PlayerScreen(
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Medium,
                                 textAlign = TextAlign.End,
-                                modifier = Modifier.widthIn(min = 42.dp)
+                                modifier = Modifier.widthIn(min = 40.dp)
                             )
                         }
 
                         Spacer(Modifier.height(6.dp))
 
-                        // Adaptive Transport Controls Row
+                        // Uniform Transport Controls Row (Left Lock & Right Aspect Ratio share exact 40.dp rail with Top Bar)
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically
@@ -1808,55 +1825,49 @@ fun PlayerScreen(
                                 modifier = Modifier.weight(1f),
                                 contentAlignment = Alignment.CenterStart
                             ) {
-                                IconButton(onClick = { isLocked = true; controlsVisible = true }) {
-                                    Icon(
-                                        Icons.Outlined.LockOpen,
-                                        contentDescription = "Lock",
-                                        tint = Color.White,
-                                        modifier = Modifier.size(24.dp)
-                                    )
-                                }
+                                PlayerEdgeIconButton(
+                                    icon = Icons.Outlined.LockOpen,
+                                    contentDescription = "Lock",
+                                    size = topActionSize,
+                                    iconSize = 22.dp,
+                                    onClick = { isLocked = true; controlsVisible = true }
+                                )
                             }
 
                             // Center Transport Group
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(if (isWide) 18.dp else 14.dp)
+                                horizontalArrangement = Arrangement.spacedBy(if (isWide) 14.dp else 10.dp)
                             ) {
                                 if (isWide) {
-                                    IconButton(
+                                    PlayerEdgeIconButton(
+                                        icon = Icons.Default.Replay10,
+                                        contentDescription = "Rewind",
+                                        size = 42.dp,
+                                        iconSize = 24.dp,
                                         onClick = { performRelativeSeek(forward = false) }
-                                    ) {
-                                        Icon(
-                                            Icons.Default.Replay10,
-                                            contentDescription = "Rewind",
-                                            tint = Color.White,
-                                            modifier = Modifier.size(26.dp)
-                                        )
-                                    }
+                                    )
                                 }
 
-                                IconButton(
+                                PlayerEdgeIconButton(
+                                    icon = Icons.Default.SkipPrevious,
+                                    contentDescription = "Previous",
+                                    size = 42.dp,
+                                    iconSize = 26.dp,
                                     enabled = currentIndex > 0,
+                                    tint = if (currentIndex > 0) Color.White else Color.White.copy(alpha = 0.35f),
                                     onClick = {
                                         seekOnRebuildMs = 0L
                                         currentIndex -= 1
                                     }
-                                ) {
-                                    Icon(
-                                        Icons.Default.SkipPrevious,
-                                        contentDescription = "Previous",
-                                        tint = if (currentIndex > 0) Color.White else Color.White.copy(alpha = 0.35f),
-                                        modifier = Modifier.size(30.dp)
-                                    )
-                                }
+                                )
 
-                                // Clean circular outlined Play / Pause button matching reference
+                                // Clean circular outlined Play / Pause button
                                 Box(
                                     modifier = Modifier
-                                        .size(54.dp)
+                                        .size(50.dp)
                                         .clip(CircleShape)
-                                        .border(2.dp, Color.White, CircleShape)
+                                        .border(1.8.dp, Color.White, CircleShape)
                                         .background(Color.Black.copy(alpha = 0.35f))
                                         .clickable {
                                             if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
@@ -1867,77 +1878,162 @@ fun PlayerScreen(
                                         if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
                                         contentDescription = "Play/Pause",
                                         tint = Color.White,
-                                        modifier = Modifier.size(32.dp)
+                                        modifier = Modifier.size(28.dp)
                                     )
                                 }
 
-                                IconButton(
-                                    enabled = currentIndex < queue.lastIndex,
+                                PlayerEdgeIconButton(
+                                    icon = Icons.Default.SkipNext,
+                                    contentDescription = "Next",
+                                    size = 42.dp,
+                                    iconSize = 26.dp,
+                                    enabled = currentIndex < mutableQueue.lastIndex,
+                                    tint = if (currentIndex < mutableQueue.lastIndex) Color.White else Color.White.copy(alpha = 0.35f),
                                     onClick = {
                                         seekOnRebuildMs = 0L
                                         currentIndex += 1
                                     }
-                                ) {
-                                    Icon(
-                                        Icons.Default.SkipNext,
-                                        contentDescription = "Next",
-                                        tint = if (currentIndex < queue.lastIndex) Color.White else Color.White.copy(alpha = 0.35f),
-                                        modifier = Modifier.size(30.dp)
-                                    )
-                                }
+                                )
 
                                 if (isWide) {
-                                    IconButton(
+                                    PlayerEdgeIconButton(
+                                        icon = Icons.Default.Forward10,
+                                        contentDescription = "Forward",
+                                        size = 42.dp,
+                                        iconSize = 24.dp,
                                         onClick = { performRelativeSeek(forward = true) }
-                                    ) {
-                                        Icon(
-                                            Icons.Default.Forward10,
-                                            contentDescription = "Forward",
-                                            tint = Color.White,
-                                            modifier = Modifier.size(26.dp)
-                                        )
-                                    }
+                                    )
                                 }
                             }
 
                             // Right Anchor: Aspect Ratio
-                            Row(
+                            Box(
                                 modifier = Modifier.weight(1f),
-                                horizontalArrangement = Arrangement.End,
-                                verticalAlignment = Alignment.CenterVertically
+                                contentAlignment = Alignment.CenterEnd
                             ) {
-                                IconButton(onClick = {
-                                    if (settings.tapRatioDirect) {
-                                        resizeMode = when (resizeMode) {
-                                            AspectRatioFrameLayout.RESIZE_MODE_FIT -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM
-                                            AspectRatioFrameLayout.RESIZE_MODE_ZOOM -> AspectRatioFrameLayout.RESIZE_MODE_FILL
-                                            else -> AspectRatioFrameLayout.RESIZE_MODE_FIT
+                                PlayerEdgeIconButton(
+                                    icon = Icons.Default.AspectRatio,
+                                    contentDescription = "Aspect Ratio",
+                                    size = topActionSize,
+                                    iconSize = 22.dp,
+                                    onClick = {
+                                        if (settings.tapRatioDirect) {
+                                            resizeMode = when (resizeMode) {
+                                                AspectRatioFrameLayout.RESIZE_MODE_FIT -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                                                AspectRatioFrameLayout.RESIZE_MODE_ZOOM -> AspectRatioFrameLayout.RESIZE_MODE_FILL
+                                                else -> AspectRatioFrameLayout.RESIZE_MODE_FIT
+                                            }
+                                            if (settings.rememberRatio) {
+                                                onUpdateSettings(settings.copy(savedResizeMode = resizeMode))
+                                            }
+                                            statusBanner = when (resizeMode) {
+                                                AspectRatioFrameLayout.RESIZE_MODE_ZOOM -> "Aspect: Crop / Zoom"
+                                                AspectRatioFrameLayout.RESIZE_MODE_FILL -> "Aspect: Stretch"
+                                                else -> "Aspect: Fit"
+                                            }
+                                        } else {
+                                            showAspectDialog = true
                                         }
-                                        if (settings.rememberRatio) {
-                                            onUpdateSettings(settings.copy(savedResizeMode = resizeMode))
-                                        }
-                                        statusBanner = when (resizeMode) {
-                                            AspectRatioFrameLayout.RESIZE_MODE_ZOOM -> "Aspect: Crop / Zoom"
-                                            AspectRatioFrameLayout.RESIZE_MODE_FILL -> "Aspect: Stretch"
-                                            else -> "Aspect: Fit"
-                                        }
-                                    } else {
-                                        showAspectDialog = true
                                     }
-                                }) {
-                                    Icon(
-                                        Icons.Default.AspectRatio,
-                                        contentDescription = "Aspect Ratio",
-                                        tint = Color.White,
-                                        modifier = Modifier.size(24.dp)
-                                    )
-                                }
+                                )
                             }
                         }
                     }
                 }
             }
         }
+
+        // Now Playing Queue Drawer (Right-side drawer in landscape/wide, Bottom sheet in portrait)
+        if (showQueueDialog && !isInPipMode) {
+            NowPlayingQueuePanel(
+                items = mutableQueue,
+                currentIndex = currentIndex,
+                isSidePanel = isWide,
+                onSelectIndex = { idx ->
+                    if (idx in mutableQueue.indices) {
+                        if (idx != currentIndex) {
+                            seekOnRebuildMs = 0L
+                            currentIndex = idx
+                        }
+                        showQueueDialog = false
+                    }
+                },
+                onRemoveIndex = { idx ->
+                    if (idx in mutableQueue.indices) {
+                        if (mutableQueue.size <= 1) {
+                            showQueueDialog = false
+                            onClose()
+                        } else {
+                            val updated = mutableQueue.toMutableList().apply { removeAt(idx) }
+                            val newCurrent = when {
+                                idx < currentIndex -> currentIndex - 1
+                                idx == currentIndex -> currentIndex.coerceAtMost(updated.lastIndex)
+                                else -> currentIndex
+                            }
+                            if (idx == currentIndex) seekOnRebuildMs = 0L
+                            mutableQueue = updated
+                            currentIndex = newCurrent
+                        }
+                    }
+                },
+                onMoveItem = { from, to ->
+                    if (from in mutableQueue.indices && to in mutableQueue.indices && from != to) {
+                        val updated = mutableQueue.toMutableList()
+                        val moved = updated.removeAt(from)
+                        updated.add(to, moved)
+                        val newCurrent = when {
+                            currentIndex == from -> to
+                            from < currentIndex && to >= currentIndex -> currentIndex - 1
+                            from > currentIndex && to <= currentIndex -> currentIndex + 1
+                            else -> currentIndex
+                        }
+                        mutableQueue = updated
+                        currentIndex = newCurrent
+                    }
+                },
+                onMoveSelectedBlock = { selectedIndices, moveUp ->
+                    val sorted = selectedIndices.filter { it in mutableQueue.indices }.sorted()
+                    if (sorted.isEmpty()) {
+                        selectedIndices
+                    } else {
+                        val playingId = mutableQueue.getOrNull(currentIndex)?.queueId
+                        val updated = mutableQueue.toMutableList()
+                        val newSelected = mutableSetOf<Int>()
+                        if (moveUp) {
+                            for (i in sorted) {
+                                if (i > 0 && (i - 1) !in newSelected) {
+                                    val tmp = updated[i - 1]
+                                    updated[i - 1] = updated[i]
+                                    updated[i] = tmp
+                                    newSelected.add(i - 1)
+                                } else {
+                                    newSelected.add(i)
+                                }
+                            }
+                        } else {
+                            for (i in sorted.reversed()) {
+                                if (i < updated.lastIndex && (i + 1) !in newSelected) {
+                                    val tmp = updated[i + 1]
+                                    updated[i + 1] = updated[i]
+                                    updated[i] = tmp
+                                    newSelected.add(i + 1)
+                                } else {
+                                    newSelected.add(i)
+                                }
+                            }
+                        }
+                        mutableQueue = updated
+                        if (playingId != null) {
+                            val trackedIdx = updated.indexOfFirst { it.queueId == playingId }
+                            if (trackedIdx >= 0) currentIndex = trackedIdx
+                        }
+                        newSelected
+                    }
+                },
+                onClose = { showQueueDialog = false }
+            )
+        }
+
         // Full Equalizer Panel (Right-side drawer in landscape/wide, Full-screen in portrait)
         if (showEqualizerDialog && !isInPipMode) {
             EqualizerPanel(
@@ -2048,45 +2144,6 @@ fun PlayerScreen(
             },
             confirmButton = {
                 TextButton(onClick = { showOrientationDialog = false }) { Text("Close") }
-            }
-        )
-    }
-
-    // Queue Drawer Dialog
-    if (showQueueDialog) {
-        AlertDialog(
-            onDismissRequest = { showQueueDialog = false },
-            title = { Text("Playing Queue (${queue.size})") },
-            text = {
-                LazyColumn(modifier = Modifier.heightIn(max = 320.dp)) {
-                    itemsIndexed(queue) { idx, item ->
-                        ListItem(
-                            headlineContent = {
-                                Text(
-                                    item.second,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    color = if (idx == currentIndex) MaxGreen else MaterialTheme.colorScheme.onSurface
-                                )
-                            },
-                            leadingContent = {
-                                Icon(
-                                    if (idx == currentIndex) Icons.Default.PlayArrow else Icons.Default.Movie,
-                                    null,
-                                    tint = if (idx == currentIndex) MaxGreen else MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            },
-                            modifier = Modifier.clickable {
-                                seekOnRebuildMs = 0L
-                                currentIndex = idx
-                                showQueueDialog = false
-                            }
-                        )
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { showQueueDialog = false }) { Text("Close") }
             }
         )
     }
@@ -2267,10 +2324,38 @@ fun PlayerScreen(
 }
 
 @Composable
+private fun PlayerEdgeIconButton(
+    icon: ImageVector,
+    contentDescription: String,
+    size: Dp,
+    iconSize: Dp,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    tint: Color = Color.White
+) {
+    Box(
+        modifier = modifier
+            .size(size)
+            .clip(CircleShape)
+            .clickable(enabled = enabled, onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = contentDescription,
+            tint = tint,
+            modifier = Modifier.size(iconSize)
+        )
+    }
+}
+
+@Composable
 private fun TopHeaderIcon(
     icon: ImageVector,
     contentDescription: String,
     size: Dp,
+    iconSize: Dp = 21.dp,
     onClick: () -> Unit
 ) {
     Box(
@@ -2284,7 +2369,7 @@ private fun TopHeaderIcon(
             imageVector = icon,
             contentDescription = contentDescription,
             tint = Color.White,
-            modifier = Modifier.size(22.dp)
+            modifier = Modifier.size(iconSize)
         )
     }
 }
@@ -2301,7 +2386,7 @@ private fun CirclePainterToolButton(
         modifier = Modifier
             .size(size)
             .clip(CircleShape)
-            .background(if (active) MaxGreen else Color.White.copy(alpha = 0.14f))
+            .background(if (active) MaxGreen else Color.White.copy(alpha = 0.16f))
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
@@ -2324,7 +2409,7 @@ private fun LabeledPainterCircleTool(
 ) {
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
-        modifier = Modifier.width(64.dp)
+        modifier = Modifier.width(62.dp)
     ) {
         CirclePainterToolButton(
             painter = painter,
@@ -2356,15 +2441,18 @@ private fun CircleToolButton(
     onClick: () -> Unit,
     onLongClick: (() -> Unit)? = null
 ) {
+    val bgColor = when {
+        active -> MaxGreen
+        highlighted -> MaxGreen.copy(alpha = 0.24f)
+        else -> Color.White.copy(alpha = 0.16f)
+    }
+    val iconTint = if (highlighted && !active) MaxGreen else Color.White
+
     Box(
         modifier = Modifier
             .size(size)
             .clip(CircleShape)
-            .background(if (active) MaxGreen else Color.White.copy(alpha = 0.14f))
-            .then(
-                if (highlighted && !active) Modifier.border(1.2.dp, Color.White.copy(alpha = 0.55f), CircleShape)
-                else Modifier
-            )
+            .background(bgColor)
             .combinedClickable(
                 onClick = onClick,
                 onLongClick = onLongClick
@@ -2374,7 +2462,7 @@ private fun CircleToolButton(
         Icon(
             imageVector = icon,
             contentDescription = contentDescription,
-            tint = Color.White,
+            tint = iconTint,
             modifier = Modifier.size(20.dp)
         )
     }
@@ -2392,7 +2480,7 @@ private fun LabeledCircleTool(
 ) {
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
-        modifier = Modifier.width(64.dp)
+        modifier = Modifier.width(62.dp)
     ) {
         CircleToolButton(
             icon = icon,
@@ -2406,7 +2494,7 @@ private fun LabeledCircleTool(
         Spacer(Modifier.height(4.dp))
         Text(
             text = label,
-            color = if (active) MaxGreen else Color.White.copy(alpha = 0.9f),
+            color = if (active || highlighted) MaxGreen else Color.White.copy(alpha = 0.9f),
             fontSize = 11.sp,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,

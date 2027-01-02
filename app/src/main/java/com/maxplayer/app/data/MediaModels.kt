@@ -2,6 +2,13 @@ package com.maxplayer.app.data
 
 import android.net.Uri
 
+data class PlayerQueueItem(
+    val uri: Uri,
+    val title: String,
+    val durationMs: Long = 0L,
+    val queueId: String = java.util.UUID.randomUUID().toString()
+)
+
 data class VideoItem(
     val id: Long,
     val uri: Uri,
