@@ -71,6 +71,7 @@ class PreferencesManager(context: Context) {
             savedBrightness = prefs.getFloat("saved_brightness", -1f),
             savedBackgroundPlay = prefs.getBoolean("saved_bg_play", false),
             excludedFolders = prefs.getStringSet("excluded_folders", emptySet())?.toSet() ?: emptySet(),
+            hiddenUris = prefs.getStringSet("hidden_uris", emptySet())?.toSet() ?: emptySet(),
             privateUris = prefs.getStringSet("private_uris", emptySet())?.toSet() ?: emptySet(),
             privacyPinHash = prefs.getString("privacy_pin_hash", "") ?: "",
             eqEnabled = prefs.getBoolean("eq_enabled", false),
@@ -130,6 +131,7 @@ class PreferencesManager(context: Context) {
             .putFloat("saved_brightness", settings.savedBrightness)
             .putBoolean("saved_bg_play", settings.savedBackgroundPlay)
             .putStringSet("excluded_folders", settings.excludedFolders)
+            .putStringSet("hidden_uris", settings.hiddenUris)
             .putStringSet("private_uris", settings.privateUris)
             .putString("privacy_pin_hash", settings.privacyPinHash)
             .putBoolean("eq_enabled", settings.eqEnabled)

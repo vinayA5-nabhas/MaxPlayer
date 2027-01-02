@@ -1,5 +1,4 @@
 ### What's New
-- **Cleaner Lock Controls:** While unlocked, the player shows a single unlocked icon in the bottom-left corner. Once locked, the locked icon appears in both the bottom-left and top-right corners so you can easily unlock with either hand.
-- **Simplified Player Bar:** Removed the duplicate Speed button at the bottom of the screen—playback speed is now controlled cleanly from the quick speed badge at the top.
-- **Watch Progress Under Thumbnails:** Videos you have started watching display a clear progress bar right beneath their thumbnail when **Played progress** is enabled in Quick Settings.
-- **Quick Volume Boost & Streamlined Layout:** Volume Boost is available with one tap on the main player bar, and the top-right controls are cleanly aligned without boxes.
+- **Responsive Quick Settings Popup:** The Quick Settings panel now automatically adapts to every screen size and font scale, with cleanly wrapping field chips and pinned Cancel/Done buttons so nothing ever gets cut off or overlaps.
+- **Redesigned Selection Experience & Full File Management:** Long-pressing a video or folder now highlights selected cards cleanly without cluttered per-item checkboxes, adds a single **Select All** button at the top alongside the `X / N Selected` counter, keeps Privacy and Delete right on the top bar, and puts **Add to playlist**, **Rename**, **Share**, **Copy**, **Move**, **Hide**, and **Info** inside the new grid actions menu.
+- **Accurate Forward & Rewind Seek Animation:** Double-tapping or tapping the Forward/Rewind buttons now animates strictly on the matching side of the screen (left for rewind, right for forward) and adds up the total seconds (`+10s`, `+20s`, `+30s`...) as you tap continuously.

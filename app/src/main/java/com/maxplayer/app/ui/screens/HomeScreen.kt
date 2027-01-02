@@ -53,6 +53,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.TextStyle
@@ -67,12 +68,13 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.maxplayer.app.data.*
 import com.maxplayer.app.ui.theme.MaxGreen
+import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun HomeScreen(
     videos: List<VideoItem>,
@@ -107,6 +109,9 @@ fun HomeScreen(
     onAddItemsToPlaylist: (String, Collection<String>) -> Unit,
     onDeletePlaylist: (String) -> Unit,
     onDeleteVideos: (List<VideoItem>) -> Unit,
+    onRenameVideo: (VideoItem, String) -> Unit,
+    onCopyVideos: (List<VideoItem>, File) -> Unit,
+    onMoveVideos: (List<VideoItem>, File) -> Unit,
     onExitApp: () -> Unit
 ) {
     val context = LocalContext.current
@@ -168,13 +173,16 @@ fun HomeScreen(
     var showSelectionMoreMenu by remember { mutableStateOf(false) }
     var pendingDeleteTargets by remember { mutableStateOf<Pair<List<VideoItem>, Int>?>(null) } // videos, selectedFolderCount (0 = video mode)
     var propertiesVideos by remember { mutableStateOf<List<VideoItem>?>(null) }
+    var renameTargetVideo by remember { mutableStateOf<VideoItem?>(null) }
+    var folderActionTargets by remember { mutableStateOf<Pair<List<VideoItem>, Boolean>?>(null) } // videos, isMove
     var playlistPickerUris by remember { mutableStateOf<List<String>?>(null) }
 
     // Partition videos cleanly: Library vs Privacy Vault
-    val libraryVideos = remember(videos, settings.excludedFolders, settings.privateUris, sortByField, sortAscending) {
+    val libraryVideos = remember(videos, settings.excludedFolders, settings.privateUris, settings.hiddenUris, sortByField, sortAscending) {
         val base = videos.filter {
             it.folderName !in settings.excludedFolders &&
-                it.uri.toString() !in settings.privateUris
+                it.uri.toString() !in settings.privateUris &&
+                it.uri.toString() !in settings.hiddenUris
         }
 
         when (sortByField) {
@@ -205,7 +213,27 @@ fun HomeScreen(
         }
     }
 
+    val visibleSelectableFolders = remember(libraryVideos) {
+        libraryVideos.map { it.folderName }.distinct()
+    }
+    val visibleSelectableVideoUris = remember(libraryVideos, privateVideos, selectedFolder, selectedDirectory, videoViewMode) {
+        val activeList = when {
+            selectedFolder != null -> libraryVideos.filter { it.folderName == selectedFolder }
+            selectedDirectory != null -> libraryVideos.filter { it.relativePath == selectedDirectory }
+            videoViewMode == VideoViewMode.ALL_VIDEOS -> libraryVideos
+            videoViewMode == VideoViewMode.RECENT -> libraryVideos.sortedByDescending { it.dateAddedSec }.take(15)
+            videoViewMode == VideoViewMode.PRIVACY -> privateVideos
+            else -> emptyList()
+        }
+        activeList.map { it.uri.toString() }
+    }
     val selectionCount = if (isFolderSelectionContext) selectedFolders.size else selectedUris.size
+    val totalSelectableCount = if (isFolderSelectionContext) visibleSelectableFolders.size else visibleSelectableVideoUris.size
+    val isAllSelected = totalSelectableCount > 0 && if (isFolderSelectionContext) {
+        visibleSelectableFolders.all { it in selectedFolders }
+    } else {
+        visibleSelectableVideoUris.all { it in selectedUris }
+    }
 
     fun shareVideos(targets: List<VideoItem>) {
         if (targets.isEmpty()) return
@@ -328,10 +356,29 @@ fun HomeScreen(
                 TopAppBar(
                     title = {
                         if (selectionMode) {
-                            Text(
-                                text = "$selectionCount selected",
-                                fontWeight = FontWeight.Medium
-                            )
+                            Surface(
+                                onClick = { exitSelection() },
+                                color = MaterialTheme.colorScheme.surfaceVariant,
+                                shape = RoundedCornerShape(24.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Close,
+                                        contentDescription = "Cancel selection",
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Text(
+                                        text = if (totalSelectableCount > 0) "$selectionCount / $totalSelectableCount Selected" else "$selectionCount Selected",
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
                         } else {
                             val title = when {
                                 selectedTab == 0 && selectedFolder != null -> selectedFolder!!
@@ -348,13 +395,13 @@ fun HomeScreen(
                         }
                     },
                     navigationIcon = {
-                        val canGoBack = selectionMode ||
+                        val canGoBack = !selectionMode && (
                             (selectedTab == 0 && (selectedFolder != null || selectedDirectory != null || isSubVideoMode)) ||
                             (selectedTab == 2 && selectedPlaylistId != null)
+                        )
                         if (canGoBack) {
                             IconButton(onClick = {
                                 when {
-                                    selectionMode -> exitSelection()
                                     selectedTab == 0 && selectedFolder != null -> setSelectedFolder(null)
                                     selectedTab == 0 && selectedDirectory != null -> setSelectedDirectory(null)
                                     selectedTab == 0 && isSubVideoMode -> setVideoViewMode(homeDefaultViewMode)
@@ -362,8 +409,8 @@ fun HomeScreen(
                                 }
                             }) {
                                 Icon(
-                                    imageVector = if (selectionMode) Icons.Default.Close else Icons.AutoMirrored.Filled.ArrowBack,
-                                    contentDescription = if (selectionMode) "Cancel selection" else "Back"
+                                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                    contentDescription = "Back"
                                 )
                             }
                         }
@@ -371,7 +418,35 @@ fun HomeScreen(
                     actions = {
                         if (selectionMode) {
                             val hasSelection = selectionCount > 0
-                            // 1. Privacy Lock / Unlock
+                            // 1. Single Select-All toggle button at top (styled like screenshot)
+                            Surface(
+                                onClick = {
+                                    if (isFolderSelectionContext) {
+                                        selectedFolders = if (isAllSelected) emptySet() else visibleSelectableFolders.toSet()
+                                        if (selectedFolders.isEmpty()) selectionMode = false
+                                    } else {
+                                        selectedUris = if (isAllSelected) emptySet() else visibleSelectableVideoUris.toSet()
+                                        if (selectedUris.isEmpty()) selectionMode = false
+                                    }
+                                },
+                                color = if (isAllSelected) MaxGreen.copy(alpha = 0.24f) else MaterialTheme.colorScheme.surfaceVariant,
+                                shape = RoundedCornerShape(20.dp),
+                                modifier = Modifier.padding(end = 2.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier.size(38.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.SelectAll,
+                                        contentDescription = if (isAllSelected) "Deselect all" else "Select all",
+                                        tint = if (isAllSelected) MaxGreen else MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                            }
+
+                            // 2. Privacy Lock / Unlock
                             IconButton(
                                 enabled = hasSelection,
                                 onClick = {
@@ -394,7 +469,7 @@ fun HomeScreen(
                                 )
                             }
 
-                            // 2. Delete (Permanent deletion with confirmation)
+                            // 3. Delete (Permanent deletion with confirmation)
                             IconButton(
                                 enabled = hasSelection,
                                 onClick = {
@@ -410,78 +485,102 @@ fun HomeScreen(
                                 )
                             }
 
-                            // 3. Overflow 3-dots menu for Selection Actions
+                            // 4. New More Actions icon (replaces 3 vertical dots) with Add to playlist, Rename, Share, Copy, Move, Hide, Info (no Play)
                             Box {
                                 IconButton(
                                     enabled = hasSelection,
                                     onClick = { showSelectionMoreMenu = true }
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Default.MoreVert,
-                                        contentDescription = "More options"
+                                        imageVector = Icons.Default.Apps,
+                                        contentDescription = "More actions"
                                     )
                                 }
                                 DropdownMenu(
                                     expanded = showSelectionMoreMenu,
                                     onDismissRequest = { showSelectionMoreMenu = false }
                                 ) {
-                                    if (isFolderSelectionContext) {
+                                    DropdownMenuItem(
+                                        text = { Text("Add to playlist") },
+                                        leadingIcon = { Icon(Icons.AutoMirrored.Filled.PlaylistAdd, null) },
+                                        onClick = {
+                                            showSelectionMoreMenu = false
+                                            val uris = resolveSelectedVideos().map { it.uri.toString() }
+                                            if (uris.isNotEmpty()) playlistPickerUris = uris
+                                        }
+                                    )
+                                    if (!isFolderSelectionContext && selectionCount == 1) {
                                         DropdownMenuItem(
-                                            text = { Text("Hide from Scan List") },
+                                            text = { Text("Rename") },
+                                            leadingIcon = { Icon(Icons.Default.Edit, null) },
                                             onClick = {
                                                 showSelectionMoreMenu = false
+                                                val single = resolveSelectedVideos().firstOrNull()
+                                                if (single != null) renameTargetVideo = single
+                                            }
+                                        )
+                                    }
+                                    DropdownMenuItem(
+                                        text = { Text("Share") },
+                                        leadingIcon = { Icon(Icons.Default.Share, null) },
+                                        onClick = {
+                                            showSelectionMoreMenu = false
+                                            shareVideos(resolveSelectedVideos())
+                                            exitSelection()
+                                        }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("Copy") },
+                                        leadingIcon = { Icon(Icons.Default.ContentCopy, null) },
+                                        onClick = {
+                                            showSelectionMoreMenu = false
+                                            val targets = resolveSelectedVideos()
+                                            if (targets.isNotEmpty()) folderActionTargets = Pair(targets, false)
+                                        }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("Move") },
+                                        leadingIcon = { Icon(Icons.Default.DriveFileMove, null) },
+                                        onClick = {
+                                            showSelectionMoreMenu = false
+                                            val targets = resolveSelectedVideos()
+                                            if (targets.isNotEmpty()) folderActionTargets = Pair(targets, true)
+                                        }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("Hide") },
+                                        leadingIcon = { Icon(Icons.Default.VisibilityOff, null) },
+                                        onClick = {
+                                            showSelectionMoreMenu = false
+                                            if (isFolderSelectionContext) {
                                                 val foldersToHide = selectedFolders
                                                 onUpdateSettings(settings.copy(excludedFolders = settings.excludedFolders + foldersToHide))
                                                 Toast.makeText(
                                                     context,
-                                                    "Hidden ${foldersToHide.size} folder${if (foldersToHide.size == 1) "" else "s"} from scan list",
+                                                    "Hidden ${foldersToHide.size} folder${if (foldersToHide.size == 1) "" else "s"}",
                                                     Toast.LENGTH_SHORT
                                                 ).show()
-                                                exitSelection()
+                                            } else {
+                                                val urisToHide = resolveSelectedVideos().map { it.uri.toString() }.toSet()
+                                                onUpdateSettings(settings.copy(hiddenUris = settings.hiddenUris + urisToHide))
+                                                Toast.makeText(
+                                                    context,
+                                                    "Hidden ${urisToHide.size} video${if (urisToHide.size == 1) "" else "s"} (restore in Settings)",
+                                                    Toast.LENGTH_SHORT
+                                                ).show()
                                             }
-                                        )
-                                        DropdownMenuItem(
-                                            text = { Text("Add to playlist") },
-                                            onClick = {
-                                                showSelectionMoreMenu = false
-                                                val uris = resolveSelectedVideos().map { it.uri.toString() }
-                                                if (uris.isNotEmpty()) playlistPickerUris = uris
-                                            }
-                                        )
-                                        DropdownMenuItem(
-                                            text = { Text("Share") },
-                                            onClick = {
-                                                showSelectionMoreMenu = false
-                                                shareVideos(resolveSelectedVideos())
-                                                exitSelection()
-                                            }
-                                        )
-                                    } else {
-                                        DropdownMenuItem(
-                                            text = { Text("Add to playlist") },
-                                            onClick = {
-                                                showSelectionMoreMenu = false
-                                                val uris = resolveSelectedVideos().map { it.uri.toString() }
-                                                if (uris.isNotEmpty()) playlistPickerUris = uris
-                                            }
-                                        )
-                                        DropdownMenuItem(
-                                            text = { Text("Share") },
-                                            onClick = {
-                                                showSelectionMoreMenu = false
-                                                shareVideos(resolveSelectedVideos())
-                                                exitSelection()
-                                            }
-                                        )
-                                        DropdownMenuItem(
-                                            text = { Text("Properties") },
-                                            onClick = {
-                                                showSelectionMoreMenu = false
-                                                val targets = resolveSelectedVideos()
-                                                if (targets.isNotEmpty()) propertiesVideos = targets
-                                            }
-                                        )
-                                    }
+                                            exitSelection()
+                                        }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("Info") },
+                                        leadingIcon = { Icon(Icons.Default.Info, null) },
+                                        onClick = {
+                                            showSelectionMoreMenu = false
+                                            val targets = resolveSelectedVideos()
+                                            if (targets.isNotEmpty()) propertiesVideos = targets
+                                        }
+                                    )
                                 }
                             }
                         } else {
@@ -726,20 +825,10 @@ fun HomeScreen(
                                     selectedUris = if (uriStr in selectedUris) selectedUris - uriStr else selectedUris + uriStr
                                     if (selectedUris.isEmpty()) selectionMode = false
                                 },
-                                onToggleSelectAllVideos = { allVisibleUris ->
-                                    selectionMode = true
-                                    val allSelected = allVisibleUris.isNotEmpty() && allVisibleUris.all { it in selectedUris }
-                                    selectedUris = if (allSelected) emptySet() else allVisibleUris.toSet()
-                                },
                                 onToggleSelectFolder = { folder ->
                                     selectionMode = true
                                     selectedFolders = if (folder in selectedFolders) selectedFolders - folder else selectedFolders + folder
                                     if (selectedFolders.isEmpty()) selectionMode = false
-                                },
-                                onToggleSelectAllFolders = { allVisibleFolders ->
-                                    selectionMode = true
-                                    val allSelected = allVisibleFolders.isNotEmpty() && allVisibleFolders.all { it in selectedFolders }
-                                    selectedFolders = if (allSelected) emptySet() else allVisibleFolders.toSet()
                                 },
                                 onSelectFolder = { setSelectedFolder(it) },
                                 onSelectDirectory = { setSelectedDirectory(it) },
@@ -1059,8 +1148,112 @@ fun HomeScreen(
         )
     }
 
-    // Quick Settings & Sort Centered Popup Dialog (all options + Cancel/Done visible immediately without dragging)
+    // Rename Video Dialog
+    renameTargetVideo?.let { target ->
+        val origExt = target.title.substringAfterLast('.', "")
+        val initialBase = if (origExt.isNotEmpty()) target.title.substringBeforeLast('.') else target.title
+        var newName by remember(target.uri) { mutableStateOf(initialBase) }
+
+        AlertDialog(
+            onDismissRequest = { renameTargetVideo = null },
+            title = { Text("Rename video") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    OutlinedTextField(
+                        value = newName,
+                        onValueChange = { newName = it },
+                        label = { Text("New name") },
+                        singleLine = true
+                    )
+                    if (origExt.isNotEmpty()) {
+                        Text(
+                            text = "Extension .$origExt will be kept automatically",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val trimmed = newName.trim()
+                    if (trimmed.isNotEmpty()) {
+                        renameTargetVideo = null
+                        exitSelection()
+                        onRenameVideo(target, trimmed)
+                    }
+                }) { Text("Rename", color = MaxGreen, fontWeight = FontWeight.SemiBold) }
+            },
+            dismissButton = {
+                TextButton(onClick = { renameTargetVideo = null }) { Text("Cancel") }
+            }
+        )
+    }
+
+    // Copy / Move Destination Folder Picker Dialog
+    folderActionTargets?.let { (targets, isMove) ->
+        val destFolders = remember(videos) { MediaRepository.getDestinationFolders(context, videos) }
+        var showCreateFolderInput by remember { mutableStateOf(false) }
+        var newFolderName by remember { mutableStateOf("") }
+
+        AlertDialog(
+            onDismissRequest = { folderActionTargets = null },
+            title = { Text(if (isMove) "Move ${targets.size} video(s) to" else "Copy ${targets.size} video(s) to") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (showCreateFolderInput) {
+                        OutlinedTextField(
+                            value = newFolderName,
+                            onValueChange = { newFolderName = it },
+                            label = { Text("New folder name (in Movies)") },
+                            singleLine = true
+                        )
+                        Row(horizontalArrangement = Arrangement.End, modifier = Modifier.fillMaxWidth()) {
+                            TextButton(onClick = { showCreateFolderInput = false }) { Text("Back") }
+                            TextButton(onClick = {
+                                val clean = newFolderName.trim().replace(Regex("[\\/:*?\"<>|]"), "_")
+                                if (clean.isNotEmpty()) {
+                                    val dir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MOVIES), clean)
+                                    folderActionTargets = null
+                                    exitSelection()
+                                    if (isMove) onMoveVideos(targets, dir) else onCopyVideos(targets, dir)
+                                }
+                            }) { Text(if (isMove) "Move here" else "Copy here", color = MaxGreen) }
+                        }
+                    } else {
+                        TextButton(onClick = { showCreateFolderInput = true }) {
+                            Icon(Icons.Default.CreateNewFolder, null, tint = MaxGreen, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("Create new folder", color = MaxGreen)
+                        }
+                        LazyColumn(modifier = Modifier.heightIn(max = 280.dp)) {
+                            items(destFolders, key = { it.absolutePath }) { dir ->
+                                ListItem(
+                                    headlineContent = { Text(dir.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                    supportingContent = { Text(dir.absolutePath, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 11.sp) },
+                                    leadingContent = { Icon(Icons.Default.Folder, null, tint = MaxGreen) },
+                                    modifier = Modifier.clickable {
+                                        folderActionTargets = null
+                                        exitSelection()
+                                        if (isMove) onMoveVideos(targets, dir) else onCopyVideos(targets, dir)
+                                    }
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { folderActionTargets = null }) { Text("Cancel") }
+            }
+        )
+    }
+
+    // Quick Settings & Sort Centered Popup Dialog (responsive to every screen height, width & font scale)
     if (showSortDialog) {
+        val screenHeightDp = LocalConfiguration.current.screenHeightDp
+        val maxDialogHeight = (screenHeightDp * 0.86f).coerceAtLeast(360f).dp
+
         var tempViewMode by remember(showSortDialog) {
             mutableStateOf(
                 if (settings.homeMediaViewMode == "VIDEOS") VideoViewMode.ALL_VIDEOS else VideoViewMode.FOLDERS
@@ -1095,30 +1288,29 @@ fun HomeScreen(
                 tonalElevation = 8.dp,
                 modifier = Modifier
                     .fillMaxWidth(0.92f)
-                    .heightIn(max = 650.dp)
+                    .widthIn(max = 460.dp)
+                    .padding(vertical = 16.dp)
+                    .heightIn(max = maxDialogHeight)
             ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 20.dp, vertical = 18.dp)
-                ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    // Pinned Header
                     Text(
                         text = "Quick Settings",
                         style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.SemiBold
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 18.dp, bottom = 12.dp)
                     )
 
-                    Spacer(Modifier.height(14.dp))
-
-                    // Scrollable body only if screen is short; Cancel/Done stay pinned below
+                    // Responsive Scrollable Content Body (never overlaps header or footer on any device)
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .weight(1f, fill = false)
-                            .verticalScroll(rememberScrollState()),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                            .verticalScroll(rememberScrollState())
+                            .padding(horizontal = 20.dp, vertical = 2.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        // Media view mode: Folders | Videos (directly controls Home screen display)
+                        // Media view mode: Folders | Videos
                         Text(
                             text = "Media view mode",
                             style = MaterialTheme.typography.labelLarge,
@@ -1138,7 +1330,7 @@ fun HomeScreen(
                                     modifier = Modifier.weight(1f)
                                 ) {
                                     Row(
-                                        modifier = Modifier.padding(vertical = 9.dp),
+                                        modifier = Modifier.padding(vertical = 8.dp),
                                         horizontalArrangement = Arrangement.Center,
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
@@ -1150,7 +1342,8 @@ fun HomeScreen(
                                             text = label,
                                             color = if (selected) MaxGreen else MaterialTheme.colorScheme.onSurface,
                                             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                                            fontSize = 14.sp
+                                            fontSize = 14.sp,
+                                            maxLines = 1
                                         )
                                     }
                                 }
@@ -1177,8 +1370,8 @@ fun HomeScreen(
                                 ) {
                                     Box(
                                         modifier = Modifier
-                                            .size(42.dp)
-                                            .clip(RoundedCornerShape(21.dp))
+                                            .size(40.dp)
+                                            .clip(RoundedCornerShape(20.dp))
                                             .background(if (selected) MaxGreen else MaterialTheme.colorScheme.surfaceVariant),
                                         contentAlignment = Alignment.Center
                                     ) {
@@ -1189,7 +1382,7 @@ fun HomeScreen(
                                             modifier = Modifier.size(20.dp)
                                         )
                                     }
-                                    Spacer(Modifier.height(5.dp))
+                                    Spacer(Modifier.height(4.dp))
                                     Text(
                                         text = label,
                                         fontSize = 11.sp,
@@ -1222,51 +1415,55 @@ fun HomeScreen(
                                     modifier = Modifier.weight(1f)
                                 ) {
                                     Box(
-                                        modifier = Modifier.padding(vertical = 9.dp),
+                                        modifier = Modifier.padding(vertical = 8.dp),
                                         contentAlignment = Alignment.Center
                                     ) {
                                         Text(
                                             text = label,
                                             color = if (selected) MaxGreen else MaterialTheme.colorScheme.onSurface,
                                             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                                            fontSize = 14.sp
+                                            fontSize = 14.sp,
+                                            maxLines = 1
                                         )
                                     }
                                 }
                             }
                         }
 
-                        // Fields toggles
+                        // Responsive FlowRow for Fields (wraps gracefully across all screen widths & font sizes)
                         Text(
                             text = "Fields",
                             style = MaterialTheme.typography.labelLarge,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                QuickFieldChip("Duration", tempDuration, { tempDuration = !tempDuration })
-                                QuickFieldChip("Folder duration", tempFolderDuration, { tempFolderDuration = !tempFolderDuration })
-                            }
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                QuickFieldChip("Extension", tempExtension, { tempExtension = !tempExtension })
-                                QuickFieldChip("Path", tempPath, { tempPath = !tempPath })
-                            }
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                QuickFieldChip("Played progress", tempProgress, { tempProgress = !tempProgress })
-                                QuickFieldChip("Resolution", tempResolution, { tempResolution = !tempResolution })
-                            }
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                QuickFieldChip("Size", tempSize, { tempSize = !tempSize })
-                                QuickFieldChip("Thumbnail", tempThumbnail, { tempThumbnail = !tempThumbnail })
-                            }
+                        FlowRow(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = 8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            QuickFieldChip("Duration", tempDuration, { tempDuration = !tempDuration })
+                            QuickFieldChip("Folder duration", tempFolderDuration, { tempFolderDuration = !tempFolderDuration })
+                            QuickFieldChip("Extension", tempExtension, { tempExtension = !tempExtension })
+                            QuickFieldChip("Path", tempPath, { tempPath = !tempPath })
+                            QuickFieldChip("Played progress", tempProgress, { tempProgress = !tempProgress })
+                            QuickFieldChip("Resolution", tempResolution, { tempResolution = !tempResolution })
+                            QuickFieldChip("Size", tempSize, { tempSize = !tempSize })
+                            QuickFieldChip("Thumbnail", tempThumbnail, { tempThumbnail = !tempThumbnail })
                         }
                     }
 
-                    Spacer(Modifier.height(12.dp))
+                    HorizontalDivider(
+                        thickness = 0.6.dp,
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                    )
 
                     // Pinned Cancel / Done footer
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 10.dp),
                         horizontalArrangement = Arrangement.End
                     ) {
                         TextButton(onClick = { showSortDialog = false }) {
@@ -1584,9 +1781,7 @@ private fun VideoTab(
     selectedUris: Set<String>,
     selectedFolders: Set<String>,
     onToggleSelect: (String) -> Unit,
-    onToggleSelectAllVideos: (List<String>) -> Unit,
     onToggleSelectFolder: (String) -> Unit,
-    onToggleSelectAllFolders: (List<String>) -> Unit,
     onSelectFolder: (String) -> Unit,
     onSelectDirectory: (String) -> Unit,
     onChangeViewMode: (VideoViewMode) -> Unit,
@@ -1664,30 +1859,14 @@ private fun VideoTab(
                 val nowMs = System.currentTimeMillis()
                 val fortyEightHoursMs = 48L * 60L * 60L * 1000L
 
-                val allVisibleUris = remember(list) { list.map { it.uri.toString() } }
-                val allVideosSelected = selectionMode && allVisibleUris.isNotEmpty() && allVisibleUris.all { it in selectedUris }
-
                 LazyColumn(modifier = modifier.fillMaxSize()) {
                     item {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text(
-                                text = "${list.size} VIDEOS   ${MediaRepository.formatSize(totalBytes)}",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            if (selectionMode) {
-                                SelectionCheckBox(
-                                    checked = allVideosSelected,
-                                    onClick = { onToggleSelectAllVideos(allVisibleUris) }
-                                )
-                            }
-                        }
+                        Text(
+                            text = "${list.size} VIDEOS   ${MediaRepository.formatSize(totalBytes)}",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
+                        )
                     }
                     items(list, key = { it.uri.toString() }) { video ->
                         val uriStr = video.uri.toString()
@@ -1703,6 +1882,16 @@ private fun VideoTab(
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .padding(horizontal = 8.dp, vertical = 3.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(
+                                    if (isSelected) MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f)
+                                    else Color.Transparent
+                                )
+                                .then(
+                                    if (isSelected) Modifier.border(1.dp, MaxGreen.copy(alpha = 0.50f), RoundedCornerShape(14.dp))
+                                    else Modifier
+                                )
                                 .combinedClickable(
                                     onClick = {
                                         if (selectionMode) onToggleSelect(uriStr)
@@ -1710,7 +1899,7 @@ private fun VideoTab(
                                     },
                                     onLongClick = { onToggleSelect(uriStr) }
                                 )
-                                .padding(horizontal = 14.dp, vertical = 8.dp)
+                                .padding(horizontal = 8.dp, vertical = 8.dp)
                         ) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -1803,10 +1992,7 @@ private fun VideoTab(
                                 Spacer(Modifier.width(8.dp))
 
                                 if (selectionMode) {
-                                    SelectionCheckBox(
-                                        checked = isSelected,
-                                        onClick = { onToggleSelect(uriStr) }
-                                    )
+                                    // Selected state is shown via full-row rounded card highlight (no old checkbox)
                                 } else if (viewMode == VideoViewMode.PRIVACY) {
                                     IconButton(onClick = { onUnhideFromPrivacy(video) }) {
                                         Icon(Icons.Default.LockOpen, contentDescription = "Unhide", tint = MaxGreen)
@@ -1824,32 +2010,17 @@ private fun VideoTab(
         }
 
         else -> {
-            val allFolderNames = remember(groupedByFolder) { groupedByFolder.keys.toList() }
-            val allFoldersSelected = selectionMode && allFolderNames.isNotEmpty() && allFolderNames.all { it in selectedFolders }
             val nowMs = System.currentTimeMillis()
             val fortyEightHoursMs = 48L * 60L * 60L * 1000L
 
             LazyColumn(modifier = modifier.fillMaxSize()) {
                 item {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text(
-                            text = "${groupedByFolder.size} FOLDERS",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        if (selectionMode) {
-                            SelectionCheckBox(
-                                checked = allFoldersSelected,
-                                onClick = { onToggleSelectAllFolders(allFolderNames) }
-                            )
-                        }
-                    }
+                    Text(
+                        text = "${groupedByFolder.size} FOLDERS",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                    )
                 }
 
                 if (showHistory && recentVideos.isNotEmpty()) {
@@ -1876,6 +2047,16 @@ private fun VideoTab(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .padding(horizontal = 8.dp, vertical = 3.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(
+                                if (isFolderSelected) MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f)
+                                else Color.Transparent
+                            )
+                            .then(
+                                if (isFolderSelected) Modifier.border(1.dp, MaxGreen.copy(alpha = 0.50f), RoundedCornerShape(14.dp))
+                                else Modifier
+                            )
                             .combinedClickable(
                                 onClick = {
                                     if (selectionMode) onToggleSelectFolder(folder)
@@ -1883,7 +2064,7 @@ private fun VideoTab(
                                 },
                                 onLongClick = { onToggleSelectFolder(folder) }
                             )
-                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                            .padding(horizontal = 10.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Icon(
@@ -1933,12 +2114,7 @@ private fun VideoTab(
                                 )
                             }
                         }
-                        if (selectionMode) {
-                            SelectionCheckBox(
-                                checked = isFolderSelected,
-                                onClick = { onToggleSelectFolder(folder) }
-                            )
-                        }
+
                     }
                 }
 
@@ -2353,40 +2529,6 @@ private fun loadVideoFrame(context: Context, uri: Uri, durationMs: Long): Bitmap
     return fallbackDarkFrame
 }
 
-
-@Composable
-private fun SelectionCheckBox(
-    checked: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    Box(
-        modifier = modifier
-            .size(22.dp)
-            .clip(RoundedCornerShape(4.dp))
-            .background(if (checked) MaxGreen else Color.Transparent)
-            .then(
-                if (!checked) {
-                    Modifier.border(
-                        width = 1.8.dp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
-                        shape = RoundedCornerShape(4.dp)
-                    )
-                } else Modifier
-            )
-            .clickable(onClick = onClick),
-        contentAlignment = Alignment.Center
-    ) {
-        if (checked) {
-            Icon(
-                imageVector = Icons.Default.Check,
-                contentDescription = "Selected",
-                tint = Color.Black,
-                modifier = Modifier.size(16.dp)
-            )
-        }
-    }
-}
 
 @Composable
 private fun PropertyRow(label: String, value: String) {

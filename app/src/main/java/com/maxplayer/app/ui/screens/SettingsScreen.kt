@@ -93,7 +93,13 @@ fun SettingsScreen(
                 item {
                     ListItem(
                         headlineContent = { Text("Manage scan list") },
-                        supportingContent = { Text("${settings.excludedFolders.size} folder(s) hidden") },
+                        supportingContent = {
+                            val hiddenCountText = buildList {
+                                add("${settings.excludedFolders.size} folder(s)")
+                                if (settings.hiddenUris.isNotEmpty()) add("${settings.hiddenUris.size} video(s)")
+                            }.joinToString(", ")
+                            Text("$hiddenCountText hidden")
+                        },
                         leadingContent = { Icon(Icons.Default.FolderOff, null, tint = MaxGreen) },
                         modifier = Modifier.clickable { activeSection = "SCAN_LIST" }
                     )
@@ -491,6 +497,19 @@ fun SettingsScreen(
             }
 
             "SCAN_LIST" -> LazyColumn(modifier = Modifier.padding(padding)) {
+                if (settings.hiddenUris.isNotEmpty()) {
+                    item {
+                        ListItem(
+                            headlineContent = { Text("Unhide all hidden videos (${settings.hiddenUris.size})") },
+                            supportingContent = { Text("Restore hidden videos back to your library") },
+                            leadingContent = { Icon(Icons.Default.Visibility, null, tint = MaxGreen) },
+                            modifier = Modifier.clickable {
+                                onUpdateSettings(settings.copy(hiddenUris = emptySet()))
+                            }
+                        )
+                    }
+                    item { HorizontalDivider() }
+                }
                 if (allFolders.isEmpty()) {
                     item {
                         Box(Modifier.fillMaxWidth().padding(32.dp)) {

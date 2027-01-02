@@ -209,7 +209,9 @@ fun PlayerScreen(
     var statusBanner by remember { mutableStateOf<String?>(null) }
     var gestureHud by remember { mutableStateOf(GestureHudState()) }
     var seekPulseSide by remember { mutableIntStateOf(0) } // -1=left, 0=none, 1=right
-    var seekPulseLabel by remember { mutableStateOf("") }
+    var seekAccumulatedSec by remember { mutableIntStateOf(0) }
+    var lastLeftSeekSec by remember { mutableIntStateOf(0) }
+    var lastRightSeekSec by remember { mutableIntStateOf(0) }
     var seekPulseCounter by remember { mutableIntStateOf(0) }
     val gestureScope = rememberCoroutineScope()
     val density = LocalDensity.current
@@ -508,8 +510,9 @@ fun PlayerScreen(
 
     LaunchedEffect(seekPulseCounter) {
         if (seekPulseCounter > 0) {
-            delay(700L)
+            delay(850L)
             seekPulseSide = 0
+            seekAccumulatedSec = 0
         }
     }
 
@@ -706,6 +709,28 @@ fun PlayerScreen(
     val latestPlaybackSpeed by rememberUpdatedState(playbackSpeed)
     val latestOnUpdateSettings by rememberUpdatedState(onUpdateSettings)
 
+    fun performRelativeSeek(forward: Boolean) {
+        val stepSec = latestSettings.seekIntervalSec
+        val side = if (forward) 1 else -1
+        val newTotalSec = if (seekPulseSide == side) seekAccumulatedSec + stepSec else stepSec
+
+        seekPulseSide = side
+        seekAccumulatedSec = newTotalSec
+        if (forward) lastRightSeekSec = newTotalSec else lastLeftSeekSec = newTotalSec
+        seekPulseCounter += 1
+
+        val deltaMs = stepSec * 1000L
+        val curPos = latestPlayer.currentPosition.coerceAtLeast(0L)
+        val totalDur = latestPlayer.duration.coerceAtLeast(0L)
+        val target = if (forward) {
+            if (totalDur > 0L) (curPos + deltaMs).coerceAtMost(totalDur) else curPos + deltaMs
+        } else {
+            (curPos - deltaMs).coerceAtLeast(0L)
+        }
+        latestPlayer.seekTo(target)
+        positionMs = target
+    }
+
     fun readCurrentBrightness(): Float {
         val winVal = activity?.window?.attributes?.screenBrightness ?: -1f
         if (winVal in 0.01f..1.0f) return winVal
@@ -884,9 +909,13 @@ fun PlayerScreen(
                             // single-tap toggles player controls.
                             val now = System.currentTimeMillis()
                             val tappedRight = downPos.x >= size.width / 2f
+                            val tappedSide = if (tappedRight) 1 else -1
                             val canDoubleTapSeek = !latestLocked && latestSettings.doubleTapSeek
-                            val isDoubleTap = (now - lastTapTimeMs) < 280L &&
-                                (latestLocked || (canDoubleTapSeek && tappedRight == lastTapOnRight))
+                            val isContinuingSeek = canDoubleTapSeek && seekPulseSide == tappedSide
+                            val isDoubleTap = isContinuingSeek || (
+                                (now - lastTapTimeMs) < 280L &&
+                                    (latestLocked || (canDoubleTapSeek && tappedRight == lastTapOnRight))
+                                )
 
                             if (isDoubleTap) {
                                 pendingSingleTapJob?.cancel()
@@ -908,17 +937,7 @@ fun PlayerScreen(
                                         gestureHud = GestureHudState()
                                     }
                                 } else {
-                                    val deltaMs = latestSettings.seekIntervalSec * 1000L
-                                    val target = if (tappedRight) {
-                                        latestPlayer.currentPosition + deltaMs
-                                    } else {
-                                        (latestPlayer.currentPosition - deltaMs).coerceAtLeast(0L)
-                                    }
-                                    latestPlayer.seekTo(target)
-                                    positionMs = target
-                                    seekPulseSide = if (tappedRight) 1 else -1
-                                    seekPulseLabel = if (tappedRight) "+${latestSettings.seekIntervalSec}s" else "-${latestSettings.seekIntervalSec}s"
-                                    seekPulseCounter += 1
+                                    performRelativeSeek(forward = tappedRight)
                                 }
                             } else {
                                 lastTapTimeMs = now
@@ -1066,15 +1085,15 @@ fun PlayerScreen(
             }
         }
 
-        // Unique Animated Double-Tap Seek Pulse (compact emerald ripple + moving chevrons, no half-screen gray circle)
+        // Dedicated Left-Side Rewind Pulse (permanently anchored to CenterStart — never jumps across screen)
         AnimatedVisibility(
-            visible = seekPulseSide != 0 && !isInPipMode,
+            visible = seekPulseSide < 0 && !isInPipMode,
             enter = fadeIn(),
             exit = fadeOut(),
             modifier = Modifier
-                .align(if (seekPulseSide > 0) Alignment.CenterEnd else Alignment.CenterStart)
+                .align(Alignment.CenterStart)
                 .safeDrawingPadding()
-                .padding(horizontal = horizontalMargin + 28.dp)
+                .padding(start = horizontalMargin + 28.dp)
         ) {
             Surface(
                 color = Color(0xCC0E1318),
@@ -1086,28 +1105,54 @@ fun PlayerScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    if (seekPulseSide < 0) {
-                        Icon(
-                            imageVector = Icons.Default.FastRewind,
-                            contentDescription = null,
-                            tint = MaxGreen,
-                            modifier = Modifier.size(22.dp)
-                        )
-                    }
+                    Icon(
+                        imageVector = Icons.Default.FastRewind,
+                        contentDescription = null,
+                        tint = MaxGreen,
+                        modifier = Modifier.size(22.dp)
+                    )
                     Text(
-                        text = seekPulseLabel,
+                        text = "-${lastLeftSeekSec}s",
                         color = Color.White,
                         fontSize = 15.sp,
                         fontWeight = FontWeight.Bold
                     )
-                    if (seekPulseSide > 0) {
-                        Icon(
-                            imageVector = Icons.Default.FastForward,
-                            contentDescription = null,
-                            tint = MaxGreen,
-                            modifier = Modifier.size(22.dp)
-                        )
-                    }
+                }
+            }
+        }
+
+        // Dedicated Right-Side Forward Pulse (permanently anchored to CenterEnd — never jumps across screen)
+        AnimatedVisibility(
+            visible = seekPulseSide > 0 && !isInPipMode,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier
+                .align(Alignment.CenterEnd)
+                .safeDrawingPadding()
+                .padding(end = horizontalMargin + 28.dp)
+        ) {
+            Surface(
+                color = Color(0xCC0E1318),
+                shape = RoundedCornerShape(28.dp),
+                border = BorderStroke(1.2.dp, MaxGreen.copy(alpha = 0.65f))
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = "+${lastRightSeekSec}s",
+                        color = Color.White,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Icon(
+                        imageVector = Icons.Default.FastForward,
+                        contentDescription = null,
+                        tint = MaxGreen,
+                        modifier = Modifier.size(22.dp)
+                    )
                 }
             }
         }
@@ -1780,9 +1825,7 @@ fun PlayerScreen(
                             ) {
                                 if (isWide) {
                                     IconButton(
-                                        onClick = {
-                                            exoPlayer.seekTo((exoPlayer.currentPosition - settings.seekIntervalSec * 1000L).coerceAtLeast(0L))
-                                        }
+                                        onClick = { performRelativeSeek(forward = false) }
                                     ) {
                                         Icon(
                                             Icons.Default.Replay10,
@@ -1845,9 +1888,7 @@ fun PlayerScreen(
 
                                 if (isWide) {
                                     IconButton(
-                                        onClick = {
-                                            exoPlayer.seekTo(exoPlayer.currentPosition + settings.seekIntervalSec * 1000L)
-                                        }
+                                        onClick = { performRelativeSeek(forward = true) }
                                     ) {
                                         Icon(
                                             Icons.Default.Forward10,

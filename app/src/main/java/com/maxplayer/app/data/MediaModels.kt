@@ -105,6 +105,7 @@ data class AppSettings(
     val savedBrightness: Float = -1f,
     val savedBackgroundPlay: Boolean = false,
     val excludedFolders: Set<String> = emptySet(),
+    val hiddenUris: Set<String> = emptySet(),
     val privateUris: Set<String> = emptySet(),
     val privacyPinHash: String = "",
     val eqEnabled: Boolean = false,

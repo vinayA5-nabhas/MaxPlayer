@@ -548,6 +548,41 @@ class MainActivity : ComponentActivity() {
                                     }
                                 }
                             },
+                            onRenameVideo = { video, newName ->
+                                scope.launch {
+                                    val ok = MediaRepository.renameVideo(this@MainActivity, video, newName)
+                                    Toast.makeText(
+                                        this@MainActivity,
+                                        if (ok) "Renamed successfully" else "Could not rename file",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                    if (ok) scanMediaInBackground(showPullSpinner = false)
+                                }
+                            },
+                            onCopyVideos = { targets, destDir ->
+                                scope.launch {
+                                    val count = MediaRepository.copyVideos(this@MainActivity, targets, destDir)
+                                    Toast.makeText(
+                                        this@MainActivity,
+                                        if (count > 0) "Copied $count video${if (count == 1) "" else "s"} to ${destDir.name}"
+                                        else "Could not copy selected file(s)",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                    if (count > 0) scanMediaInBackground(showPullSpinner = false)
+                                }
+                            },
+                            onMoveVideos = { targets, destDir ->
+                                scope.launch {
+                                    val count = MediaRepository.moveVideos(this@MainActivity, targets, destDir)
+                                    Toast.makeText(
+                                        this@MainActivity,
+                                        if (count > 0) "Moved $count video${if (count == 1) "" else "s"} to ${destDir.name}"
+                                        else "Could not move selected file(s)",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                    if (count > 0) scanMediaInBackground(showPullSpinner = false)
+                                }
+                            },
                             onExitApp = { finish() }
                         )
                     }

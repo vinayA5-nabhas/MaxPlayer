@@ -3,6 +3,7 @@ package com.maxplayer.app.data
 import android.content.ContentUris
 import android.content.Context
 import android.media.MediaMetadataRetriever
+import android.media.MediaScannerConnection
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
@@ -626,5 +627,176 @@ object MediaRepository {
             }
         }
         return result
+    }
+
+    private fun uniqueTargetFile(destDir: File, fileName: String): File {
+        var candidate = File(destDir, fileName)
+        if (!candidate.exists()) return candidate
+        val base = fileName.substringBeforeLast('.', fileName)
+        val ext = fileName.substringAfterLast('.', "")
+        var idx = 1
+        while (candidate.exists()) {
+            val nextName = if (ext.isNotEmpty()) "$base ($idx).$ext" else "$base ($idx)"
+            candidate = File(destDir, nextName)
+            idx++
+        }
+        return candidate
+    }
+
+    /**
+     * Renames a video file on storage (preserving its original extension) and refreshes MediaStore.
+     */
+    suspend fun renameVideo(
+        context: Context,
+        video: VideoItem,
+        newNameInput: String
+    ): Boolean = withContext(Dispatchers.IO) {
+        val src = resolvePhysicalFile(context, video.uri) ?: return@withContext false
+        if (!src.exists() || !src.isFile) return@withContext false
+        val parent = src.parentFile ?: return@withContext false
+
+        val sanitized = newNameInput.trim().replace(Regex("[\\/:*?\"<>|]"), "_")
+        if (sanitized.isEmpty()) return@withContext false
+
+        val origExt = src.extension
+        val finalName = if (origExt.isNotEmpty() && !sanitized.endsWith(".$origExt", ignoreCase = true)) {
+            "$sanitized.$origExt"
+        } else {
+            sanitized
+        }
+        val dest = File(parent, finalName)
+        if (dest.absolutePath == src.absolutePath || dest.exists()) return@withContext false
+
+        val renamed = runCatching { src.renameTo(dest) }.getOrDefault(false)
+        if (renamed) {
+            runCatching {
+                if (video.uri.scheme == "content") {
+                    context.contentResolver.delete(video.uri, null, null)
+                }
+                MediaScannerConnection.scanFile(context, arrayOf(dest.absolutePath), null, null)
+            }
+        }
+        renamed
+    }
+
+    /**
+     * Copies selected video files into [destDir] without deleting the originals.
+     */
+    suspend fun copyVideos(
+        context: Context,
+        targets: List<VideoItem>,
+        destDir: File
+    ): Int = withContext(Dispatchers.IO) {
+        if (!destDir.exists()) destDir.mkdirs()
+        if (!destDir.isDirectory) return@withContext 0
+
+        var copiedCount = 0
+        val scannedPaths = mutableListOf<String>()
+        for (video in targets) {
+            val src = resolvePhysicalFile(context, video.uri) ?: continue
+            if (!src.exists() || !src.isFile) continue
+            val dest = uniqueTargetFile(destDir, src.name)
+            val ok = runCatching {
+                src.inputStream().use { input ->
+                    dest.outputStream().use { output ->
+                        input.copyTo(output, bufferSize = 64 * 1024)
+                    }
+                }
+                true
+            }.getOrDefault(false)
+            if (ok) {
+                copiedCount++
+                scannedPaths.add(dest.absolutePath)
+            }
+        }
+        if (scannedPaths.isNotEmpty()) {
+            runCatching {
+                MediaScannerConnection.scanFile(context, scannedPaths.toTypedArray(), null, null)
+            }
+        }
+        copiedCount
+    }
+
+    /**
+     * Moves selected video files into [destDir] (fast rename on same volume, copy+delete fallback across volumes).
+     */
+    suspend fun moveVideos(
+        context: Context,
+        targets: List<VideoItem>,
+        destDir: File
+    ): Int = withContext(Dispatchers.IO) {
+        if (!destDir.exists()) destDir.mkdirs()
+        if (!destDir.isDirectory) return@withContext 0
+
+        var movedCount = 0
+        val scannedPaths = mutableListOf<String>()
+        for (video in targets) {
+            val src = resolvePhysicalFile(context, video.uri) ?: continue
+            if (!src.exists() || !src.isFile) continue
+            if (src.parentFile?.canonicalPath == destDir.canonicalPath) continue
+
+            val dest = uniqueTargetFile(destDir, src.name)
+            var moved = runCatching { src.renameTo(dest) }.getOrDefault(false)
+            if (!moved) {
+                val copied = runCatching {
+                    src.inputStream().use { input ->
+                        dest.outputStream().use { output ->
+                            input.copyTo(output, bufferSize = 64 * 1024)
+                        }
+                    }
+                    true
+                }.getOrDefault(false)
+                if (copied) {
+                    runCatching { src.delete() }
+                    moved = true
+                }
+            }
+
+            if (moved) {
+                movedCount++
+                scannedPaths.add(dest.absolutePath)
+                runCatching {
+                    if (video.uri.scheme == "content") {
+                        context.contentResolver.delete(video.uri, null, null)
+                    } else {
+                        @Suppress("DEPRECATION")
+                        context.contentResolver.delete(
+                            MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
+                            "${MediaStore.Video.Media.DATA} = ?",
+                            arrayOf(src.absolutePath)
+                        )
+                    }
+                }
+            }
+        }
+        if (scannedPaths.isNotEmpty()) {
+            runCatching {
+                MediaScannerConnection.scanFile(context, scannedPaths.toTypedArray(), null, null)
+            }
+        }
+        movedCount
+    }
+
+    /**
+     * Returns selectable destination folders (existing video folders + standard Movies/Download/DCIM directories).
+     */
+    fun getDestinationFolders(context: Context, videos: List<VideoItem>): List<File> {
+        val dirs = linkedMapOf<String, File>()
+        val primary = runCatching { Environment.getExternalStorageDirectory() }.getOrNull()
+        if (primary != null && primary.exists()) {
+            listOf("Movies", "Download", "DCIM/Camera", "Videos").forEach { sub ->
+                val f = File(primary, sub)
+                if (f.exists() && f.isDirectory) {
+                    dirs[f.absolutePath] = f
+                }
+            }
+        }
+        for (v in videos) {
+            val f = resolvePhysicalFile(context, v.uri)?.parentFile
+            if (f != null && f.exists() && f.isDirectory) {
+                dirs[f.absolutePath] = f
+            }
+        }
+        return dirs.values.sortedBy { it.name.lowercase(Locale.US) }
     }
 }
