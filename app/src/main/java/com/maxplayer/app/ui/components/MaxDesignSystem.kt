@@ -144,9 +144,9 @@ fun MaxDialog(
 @Composable
 fun MaxDialogPrimaryButton(
     text: String,
-    onClick: () -> Unit,
     enabled: Boolean = true,
-    destructive: Boolean = false
+    destructive: Boolean = false,
+    onClick: () -> Unit
 ) {
     val cs = MaterialTheme.colorScheme
     val container = if (destructive) cs.error else MaxGreen
