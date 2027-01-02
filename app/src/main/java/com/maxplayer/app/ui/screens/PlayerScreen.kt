@@ -55,6 +55,7 @@ import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.LockOpen
 import androidx.compose.material.icons.outlined.Subtitles
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -1429,13 +1430,6 @@ fun PlayerScreen(
                                     )
                                 }
 
-                                TopHeaderIcon(
-                                    icon = Icons.Outlined.Lock,
-                                    contentDescription = "Lock",
-                                    size = topActionSize,
-                                    onClick = { isLocked = true; controlsVisible = true }
-                                )
-
                                 Box {
                                     TopHeaderIcon(
                                         icon = Icons.Default.MoreVert,
@@ -1771,7 +1765,7 @@ fun PlayerScreen(
                             ) {
                                 IconButton(onClick = { isLocked = true; controlsVisible = true }) {
                                     Icon(
-                                        Icons.Outlined.Lock,
+                                        Icons.Outlined.LockOpen,
                                         contentDescription = "Lock",
                                         tint = Color.White,
                                         modifier = Modifier.size(24.dp)
@@ -1865,22 +1859,12 @@ fun PlayerScreen(
                                 }
                             }
 
-                            // Right Anchor: Speed (on wide screens) + Aspect Ratio
+                            // Right Anchor: Aspect Ratio
                             Row(
                                 modifier = Modifier.weight(1f),
                                 horizontalArrangement = Arrangement.End,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                if (isWide) {
-                                    TextButton(onClick = { cycleSpeed() }) {
-                                        Text(
-                                            text = "Speed",
-                                            color = Color.White,
-                                            fontSize = 14.sp,
-                                            fontWeight = FontWeight.Medium
-                                        )
-                                    }
-                                }
                                 IconButton(onClick = {
                                     if (settings.tapRatioDirect) {
                                         resizeMode = when (resizeMode) {
